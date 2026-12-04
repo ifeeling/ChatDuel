@@ -40,6 +40,8 @@ export interface AnswerCollectionRead {
   completionActionBarDetected?: boolean
   requestTimedOut?: boolean
   diagnosticErrorCode?: DiagnosticErrorCode
+  /** 当前助手消息条数。比发送前多，说明新的一轮已经落在页面上。 */
+  assistantCount?: number
 }
 
 export interface AnswerCollectionDiagnosticTracker {
@@ -69,6 +71,8 @@ export interface AnswerCollectionTaskDependencies {
   now(): number
   wait(milliseconds: number): Promise<void>
   captureBaseline(platform: AIPlatform): Promise<string>
+  /** 发送前的助手消息条数。没有实现时，回答文字和上一轮相同仍按原来的超时处理。 */
+  captureTurn?(platform: AIPlatform): Promise<number | undefined>
   send(platform: AIPlatform): Promise<AnswerCollectionSendResult>
   read(platform: AIPlatform): Promise<AnswerCollectionRead>
   history: AnswerCollectionHistory
@@ -266,10 +270,20 @@ export async function runAnswerCollectionTask(
   const baselineEntries = await Promise.all(
     targets.map(async (platform) => {
       const baseline = await dependencies.captureBaseline(platform).catch(() => '')
-      return [platform, baseline] as const
+      const turn = dependencies.captureTurn
+        ? await dependencies.captureTurn(platform).catch(() => undefined)
+        : undefined
+      return [platform, baseline, turn] as const
     }),
   )
-  const baselines = Object.fromEntries(baselineEntries) as Partial<Record<AIPlatform, string>>
+  const baselines = Object.fromEntries(
+    baselineEntries.map(([platform, baseline]) => [platform, baseline]),
+  ) as Partial<Record<AIPlatform, string>>
+  const baselineTurns = Object.fromEntries(
+    baselineEntries.flatMap(([platform, , turn]) => (
+      typeof turn === 'number' ? [[platform, turn] as const] : []
+    )),
+  ) as Partial<Record<AIPlatform, number>>
 
   let session = input.session
   const unsavedPlatforms = new Set<AIPlatform>()
@@ -429,8 +443,15 @@ export async function runAnswerCollectionTask(
         stopButtonDetected: probe.stopButtonDetected === true,
         completionActionBarDetected: probe.completionActionBarDetected === true,
       })
+      const baselineTurn = baselineTurns[platform]
+      const turnAdvanced = typeof probe.assistantCount === 'number'
+        && typeof baselineTurn === 'number'
+        && probe.assistantCount > baselineTurn
+        && probe.status === 'finished'
+        && text.length > 0
+        && text === baseline
       const decision = evaluateResponseCapture(
-        probe,
+        { ...probe, turnAdvanced },
         baselines[platform],
         progress[platform],
         REQUIRED_STABLE_POLLS,
@@ -456,7 +477,12 @@ export async function runAnswerCollectionTask(
       // 回答理论上也可能恰好跟发送内容一字不差，为它们做同样的拒绝会把这种巧合误判成
       // 回声，是 issue 明确要避免的风险。
       const echoGuardPrompt = platform === 'claude' ? session.sentPrompt : undefined
-      if (decision.shouldCapture && isNewCapturedResponse(decision.text, baselines[platform], echoGuardPrompt)) {
+      const sameTurnEcho = !!echoGuardPrompt && decision.text.trim() === echoGuardPrompt.trim()
+      const acceptable = !sameTurnEcho && (
+        isNewCapturedResponse(decision.text, baselines[platform], echoGuardPrompt)
+        || turnAdvanced
+      )
+      if (decision.shouldCapture && acceptable) {
         captured[platform] = decision.text
         const platformResult: AnswerCollectionPlatformResult = {
           status: 'captured',

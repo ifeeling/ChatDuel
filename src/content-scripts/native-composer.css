@@ -1,0 +1,26 @@
+/* 由扩展注入，不走网页自己的样式限制。ChatGPT、Claude 会丢掉脚本临时插入的 style 标签。 */
+[data-chatduel-native-composer="hidden"],
+html[data-chatduel-native="hidden"] :is(
+  form[data-type="unified-composer"],
+  form[data-chatgpt-composer],
+  form[data-thread-find-composer],
+  form[data-composer-placement],
+  [data-composer-surface-variant]:has([data-composer-markdown]),
+  form:has([data-testid="chat-input"]),
+  fieldset:has([data-testid="chat-input"]),
+  div[data-testid="chat-input-grid-container"],
+  div[data-testid="chat-input"],
+  .input-area-container,
+  #input-engine-container,
+  div[data-testid="chat_input"],
+  div[data-testid="chat_footer_skill_bar"]
+) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  pointer-events: none !important;
+}

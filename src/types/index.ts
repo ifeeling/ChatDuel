@@ -148,4 +148,6 @@ export interface ConversationState {
   completionActionBarDetected?: boolean
   /** 登录探针判定为登录页时置真；供体检等场景区分"未登录"与其它错误，不靠 errorMessage 文案匹配。 */
   needsLogin?: boolean
+  /** 当前助手消息条数。新的一轮即使回答文字和上一轮相同，条数也会增加。 */
+  assistantCount?: number
 }

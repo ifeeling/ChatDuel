@@ -3,6 +3,8 @@ import { emitDiagnostic } from '../shared/diagnostics'
 import { attachImageToFileInput as sharedAttachImageToFileInput } from '../shared/file-input'
 import { attachFileWithFallback } from '../shared/attachment-evidence'
 import { writeEditableValue } from '../shared/dom-write'
+import { parentAcross, querySelectorAllDeep } from '../shared/deep-query'
+import { locateComposerInput } from '../../content-scripts/native-composer-visibility'
 import {
   queryFirst,
   writeNativeTextareaValue,
@@ -13,6 +15,7 @@ import {
   elementMarker,
   hasDirectResponseActions,
   hasStopGeneratingButton,
+  isResponseActionBar,
   isUserMessage,
   dispatchEnter,
   hasPendingContent,
@@ -22,7 +25,6 @@ import type { ConversationState } from '../../types'
 import { buildDataTransferFromFile, dispatchPaste } from '../../lib/image-handler'
 import { elementToMarkdownText, stripThinkingNodes } from '../../lib/dom-response-text'
 import { describeCaptureElement, logCaptureDebug } from '../../lib/capture-debug'
-import { notifyDebugAlert } from '../../lib/debug-fallback-notify'
 import { mergeSelectorOverrides, type SelectorOverrideMap } from '../../lib/remote-selector-config'
 
 // ⚠️ 提醒：下面这组内置默认选择器（inputBox / sendButton / stopButton / response）
@@ -102,7 +104,10 @@ const RESPONSE_EXCLUDE_ANCESTORS = [
   '[contenteditable="true"]',
 ].join(',')
 
-const RESPONSE_QUIET_FALLBACK_MS = 45_000
+// 打断按钮消失并且回答文字不再变，就尽快判完成。
+// 以前要静默等 45 秒。这 45 秒里状态一直是「还在生成」，15 秒后队列会暂停，
+// 全局按钮就停在「加入后续列表」。
+const RESPONSE_QUIET_FALLBACK_MS = 2_000
 const COMPLETION_ACTION_BAR_SELECTORS = [
   '[class*="message-action-bar"]',
   '[data-foundation-type*="message-action-bar"]',
@@ -197,7 +202,7 @@ async function attachImageToFileInput(file: File): Promise<boolean> {
 }
 
 async function pasteImageIntoComposer(file: File, selectors: DoubaoSelectors): Promise<boolean> {
-  const box = queryFirst<HTMLElement>(selectors.inputBox)
+  const box = locateComposerInput(selectors.inputBox)
   if (!box) return false
   const scope = composerScope(box)
   const baseline = attachmentEvidenceCount(scope, file)
@@ -214,15 +219,15 @@ function findSendControl(selectors: DoubaoSelectors): HTMLElement | null {
   const direct = queryFirst<HTMLElement>(selectors.sendButton)
   if (direct) return direct
 
-  const controls = [...document.querySelectorAll<HTMLElement>('button, [role="button"]')]
+  const controls = querySelectorAllDeep<HTMLElement>(document, 'button, [role="button"]')
   const textButton = controls.find((button) => /发送|send/i.test(button.textContent ?? ''))
   if (textButton) return textButton
 
-  const input = queryFirst<HTMLElement>(selectors.inputBox)
+  const input = locateComposerInput(selectors.inputBox)
   if (!input) return null
-  let scope: HTMLElement | null = input.parentElement
-  for (let depth = 0; scope && depth < 5; depth += 1, scope = scope.parentElement) {
-    const scopedControls = [...scope.querySelectorAll<HTMLElement>('button, [role="button"]')]
+  let scope: HTMLElement | null = parentAcross(input)
+  for (let depth = 0; scope && depth < 5; depth += 1, scope = parentAcross(scope)) {
+    const scopedControls = querySelectorAllDeep<HTMLElement>(scope, 'button, [role="button"]')
       .filter((button) => !(button instanceof HTMLButtonElement && button.disabled))
     const inputIndex = scopedControls.findIndex((button) => {
       const position = button.compareDocumentPosition(input)
@@ -242,7 +247,7 @@ function fileInputAccepts(input: HTMLInputElement, patterns: RegExp[]): boolean 
 
 export function probeDoubaoAttachmentControls(selectorOverrides?: SelectorOverrideMap): DoubaoAttachmentProbeResult {
   const selectors = mergeSelectorOverrides(DEFAULT_SELECTORS, selectorOverrides) as DoubaoSelectors
-  const inputFound = !!queryFirst(selectors.inputBox)
+  const inputFound = !!locateComposerInput(selectors.inputBox)
   const fileInputs = [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')]
   const explicitFileInputFound = fileInputs.length > 0
   const imageFileInputFound = fileInputs.some((input) => fileInputAccepts(input, [/image\/\*/, /image\//, /\.png/, /\.jpe?g/, /\.webp/, /\.gif/]))
@@ -346,6 +351,11 @@ function removeTrailingSuggestionLines(text: string): string {
   return lines.slice(0, keepCount).join('\n')
 }
 
+function isTimeOnlyText(text: string): boolean {
+  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
+  return lines.length > 0 && lines.every((line) => /^(?:免费\s*)?(?:今天|昨天|前天)?\s*\d{1,2}:\d{2}$/u.test(line))
+}
+
 function isSearchLoadingText(text: string): boolean {
   return /^正在搜索$|^搜索中|^找到\s*\d+\s*篇资料$/u.test(text.trim())
 }
@@ -371,6 +381,8 @@ function responseCandidateScore(el: HTMLElement): number {
   if (isSearchResultWithAnswer(text)) score += 80
   if (isLikelySuggestionLine(text)) score -= 100
   if (hasDirectResponseActions(el)) score += 120
+  // 正式回答在 md-box 里。操作条自己的文字只是「今天 16:46」，不能靠 +120 盖过正文。
+  if (/\bmd-box\b|markdown/i.test(marker)) score += 150
   if (text.length <= 80 && !hasDirectResponseActions(el) && !isSearchResultWithAnswer(text)) score -= 20
   if (el.closest('main')) score += 10
   return score
@@ -405,6 +417,8 @@ function getLatestResponseCandidate(
   const candidates = responseCursor.sinceAnchor(rawCandidates)
     .map((el, index) => ({ el, text: elementText(el), score: responseCandidateScore(el), index }))
     .filter((candidate) => candidate.text.length > 0)
+    .filter((candidate) => !isResponseActionBar(candidate.el))
+    .filter((candidate) => !isTimeOnlyText(candidate.text))
     .filter((candidate) => !excludedTexts.has(normalizeText(candidate.text)))
     .filter((candidate) => !isSearchLoadingText(candidate.text))
     .filter((candidate) => {
@@ -509,7 +523,7 @@ export function createDoubaoAdapter(selectorOverrides?: SelectorOverrideMap): AI
 
   return {
     async writeText(text: string) {
-      const box = queryFirst<HTMLElement>(selectors.inputBox)
+      const box = locateComposerInput(selectors.inputBox)
       if (!box) throw new Error('doubao input box not found')
       if (box instanceof HTMLTextAreaElement) {
         writeNativeTextareaValue(box, text)
@@ -525,7 +539,7 @@ export function createDoubaoAdapter(selectorOverrides?: SelectorOverrideMap): AI
         activateControl(btn)
         return
       }
-      const box = queryFirst<HTMLElement>(selectors.inputBox)
+      const box = locateComposerInput(selectors.inputBox)
       if (!box) throw new Error('doubao send button not found')
       dispatchEnter(box, 'keydown-only')
     },
@@ -535,7 +549,7 @@ export function createDoubaoAdapter(selectorOverrides?: SelectorOverrideMap): AI
         queryResponseCandidateElements(selectors),
         (el) => elementText(el as HTMLElement).length > 0,
       )
-      const box = queryFirst<HTMLElement>(selectors.inputBox)
+      const box = locateComposerInput(selectors.inputBox)
       if (!box) {
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'input-locate', stage: 'failed', eventStatus: 'failed',
@@ -618,7 +632,7 @@ export function createDoubaoAdapter(selectorOverrides?: SelectorOverrideMap): AI
     async attachImage(file: File) {
       // 非图片附件（ATTACH-01 / issue #35）：直塞 input 是 Plan A，paste 是 Plan B 兜底。
       if (!file.type.startsWith('image/')) {
-        const composer = queryFirst<HTMLElement>(selectors.inputBox)
+        const composer = locateComposerInput(selectors.inputBox)
         if (await attachFileWithFallback(file, composer, {
           inputOptions: { maxMs: 0, candidates: DOUBAO_FILE_INPUT_CANDIDATES, recurseIframes: false },
         })) return
@@ -636,7 +650,7 @@ export function createDoubaoAdapter(selectorOverrides?: SelectorOverrideMap): AI
     },
 
     async getConversationState(): Promise<ConversationState> {
-      if (!queryFirst(selectors.inputBox)) return { status: 'error', errorMessage: '豆包输入框未识别', stopButtonDetected: false }
+      if (!locateComposerInput(selectors.inputBox)) return { status: 'error', errorMessage: '豆包输入框未识别', stopButtonDetected: false }
       if (activeSend?.completed) {
         return {
           status: 'finished',
@@ -647,7 +661,8 @@ export function createDoubaoAdapter(selectorOverrides?: SelectorOverrideMap): AI
       }
       const candidate = getLatestResponseCandidate(selectors, responseCursor, responseExclusions())
       const lastResponse = candidate?.text ?? ''
-      if (hasStopGeneratingButton(selectors)) {
+      // 侧栏「取消置顶」是透明的，不能当成还在生成。真正的打断按钮在生成时是看得见的。
+      if (hasStopGeneratingButton(selectors, { requireVisible: true })) {
         if (activeSend) activeSend.hasObservedStopButton = true
         return { status: 'streaming', lastResponse, stopButtonDetected: true }
       }
@@ -693,14 +708,6 @@ export function createDoubaoAdapter(selectorOverrides?: SelectorOverrideMap): AI
           }
         }
         activeSend.completed = true
-        // 走到这里说明本轮既没等到打断按钮消失、也没等到操作栏从无到有的可信信号，
-        // 完全是靠 45 秒静默超时兜底判定完成——这通常意味着豆包又改版了，两个已知
-        // 信号都失效了，值得回头看看。仅开发者自己手动开启调试开关时才会真的弹通知，
-        // 见 debug-fallback-notify.ts 顶部注释。
-        notifyDebugAlert(
-          '豆包完成判定用了静默超时兜底',
-          '没等到打断按钮消失或操作栏可见的信号，可能是豆包又改版了，值得查一下。',
-        )
         return {
           status: 'finished',
           lastResponse: meaningfulResponse,

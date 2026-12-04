@@ -125,7 +125,7 @@ export interface AnswerCollectionBaseDependenciesOptions {
  */
 export function createAnswerCollectionBaseDependencies(
   options: AnswerCollectionBaseDependenciesOptions,
-): Pick<AnswerCollectionTaskDependencies, 'now' | 'wait' | 'captureBaseline' | 'read' | 'history'> {
+): Pick<AnswerCollectionTaskDependencies, 'now' | 'wait' | 'captureBaseline' | 'captureTurn' | 'read' | 'history'> {
   const read = async (platform: AIPlatform): Promise<AnswerCollectionRead> => {
     const state = await options.communication.readConversationState(platform, 1500)
     const responseRead: ResponseReadResult = state.lastResponse
@@ -138,6 +138,7 @@ export function createAnswerCollectionBaseDependencies(
       completionActionBarDetected: state.completionActionBarDetected,
       requestTimedOut: state.requestTimedOut || responseRead.requestTimedOut,
       diagnosticErrorCode: state.diagnosticErrorCode ?? responseRead.diagnosticErrorCode,
+      assistantCount: state.assistantCount,
     }
   }
   return {
@@ -146,6 +147,9 @@ export function createAnswerCollectionBaseDependencies(
     captureBaseline: async (platform) => (
       await options.communication.readLastResponse(platform, 1500)
     ).text,
+    captureTurn: async (platform) => (
+      await options.communication.readConversationState(platform, 1500)
+    ).assistantCount,
     read,
     history: options.history,
   }

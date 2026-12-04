@@ -21,6 +21,7 @@ export interface UserSettings {
   diagnosticEnabled: boolean
   diagnosticNoticeVersionSeen: number
   promptOptimizationEnabled: boolean
+  nativeComposerVisible: boolean
   promptTemplates: UserPromptTemplates
   promptTemplateCustomizations: UserPromptTemplateCustomizations
 }
@@ -221,6 +222,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   diagnosticEnabled: true,
   diagnosticNoticeVersionSeen: 0,
   promptOptimizationEnabled: true,
+  nativeComposerVisible: true,
   promptTemplates: getDefaultUserPromptTemplates('zh-CN'),
   promptTemplateCustomizations: DEFAULT_PROMPT_CUSTOMIZATIONS,
 }
@@ -306,6 +308,7 @@ function normalizeSettings(value: PartialUserSettings | undefined): UserSettings
     captureDebug: value?.captureDebug === true,
     diagnosticEnabled: value?.diagnosticEnabled !== false,
     promptOptimizationEnabled: value?.promptOptimizationEnabled !== false,
+    nativeComposerVisible: value?.nativeComposerVisible !== false,
     diagnosticNoticeVersionSeen: typeof value?.diagnosticNoticeVersionSeen === 'number'
       && Number.isInteger(value.diagnosticNoticeVersionSeen)
       ? Math.max(0, value.diagnosticNoticeVersionSeen)

@@ -4,6 +4,8 @@ import { attachImageToFileInput, findFileInput } from '../shared/file-input'
 import { attachFileWithFallback } from '../shared/attachment-evidence'
 import { writeEditableValue } from '../shared/dom-write'
 import { hasStopGeneratingButton, isVisibleElement } from '../shared/ds-doubao-shared'
+import { closestDeep, parentAcross, querySelectorAllDeep, queryVisibleDeep } from '../shared/deep-query'
+import { locateComposerInput } from '../../content-scripts/native-composer-visibility'
 import type { ConversationState } from '../../types'
 import { mergeSelectorOverrides, type SelectorOverrideMap } from '../../lib/remote-selector-config'
 import { cloneWithoutThinking, elementToMarkdownText, stripThinkingNodes } from '../../lib/dom-response-text'
@@ -50,22 +52,22 @@ async function waitForUploadReady(maxMs = 4000): Promise<void> {
 // 找发送按钮：优先用选择器；找不到或禁用时，在 composer 容器里取最后一个
 // 未禁用的 button / [role=button]，并跳过附件(上传)按钮。
 function findComposerContainer(): HTMLElement | null {
-  const box = document.querySelector<HTMLElement>(DEFAULT_SELECTORS.inputBox)
+  const box = locateComposerInput(DEFAULT_SELECTORS.inputBox)
   if (!box) return null
+  const parent = parentAcross(box)
   return (
-    box.closest('form') ??
-    box.closest("[data-testid='composer']") ??
-    box.parentElement?.parentElement ??
-    null
+    closestDeep(box, 'form') ??
+    closestDeep(box, "[data-testid='composer']") ??
+    (parent ? parentAcross(parent) : null)
   )
 }
 
 function findSendButton(): HTMLButtonElement | null {
-  const primary = document.querySelector<HTMLButtonElement>(DEFAULT_SELECTORS.sendButton)
+  const primary = queryVisibleDeep<HTMLButtonElement>(DEFAULT_SELECTORS.sendButton)
   if (primary && !isButtonDisabled(primary)) return primary
   const container = findComposerContainer()
   if (!container) return null
-  const buttons = Array.from(container.querySelectorAll<HTMLElement>('button, [role="button"]'))
+  const buttons = querySelectorAllDeep<HTMLElement>(container, 'button, [role="button"]')
   for (let i = buttons.length - 1; i >= 0; i--) {
     const b = buttons[i] as HTMLButtonElement
     if (isButtonDisabled(b)) continue
@@ -88,13 +90,13 @@ async function waitForSendButtonReady(maxMs = 8000): Promise<HTMLButtonElement> 
 
 // 输入框里是否还残留文字（未真正提交）。
 function composerRemainingText(): string {
-  const box = document.querySelector<HTMLElement>(DEFAULT_SELECTORS.inputBox)
+  const box = locateComposerInput(DEFAULT_SELECTORS.inputBox)
   return (box?.textContent ?? '').replace(/\u200b/g, '').trim()
 }
 
 // 点击发送没清掉输入框时，聚焦输入框并发 Enter 作为兜底。
 async function pressEnterToSend(): Promise<void> {
-  const box = document.querySelector<HTMLElement>(DEFAULT_SELECTORS.inputBox)
+  const box = locateComposerInput(DEFAULT_SELECTORS.inputBox)
   if (!box) return
   box.focus()
   box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }))
@@ -256,13 +258,14 @@ function findLastResponseFromMain(): string | null {
 function isAiResponseArticle(article: HTMLElement | null): boolean {
   if (!article) return false
   const text = (article.textContent ?? '').trim()
-  return /^claude responded:/i.test(text)
+  // 中文界面的读屏前缀是「Claude 已回复：」，不是 "Claude responded:"。
+  return /^(claude responded:|claude 已回复[:：])/i.test(text)
 }
 
-// 去掉 Claude 注入的 accessibility 前缀（"You said:" / "Claude responded:"），
+// 去掉 Claude 注入的 accessibility 前缀（"You said:" / "Claude responded:" / 「Claude 已回复：」），
 // 让记录里只保留真正的消息正文。
 function stripMessagePrefix(text: string): string {
-  return text.replace(/^\s*(You said:|Claude responded:)\s*/i, '').trim()
+  return text.replace(/^\s*(You said:|Claude responded:|您说[:：]|你说[:：]|Claude 已回复[:：])\s*/i, '').trim()
 }
 
 // 用 Claude 官方支持的 data-last-message 标记取「最新一条消息」；
@@ -278,7 +281,7 @@ function findLatestAiResponseArticle(): HTMLElement | null {
   // 路径 2：当前 Claude DOM 已不再提供 main / data-rs-index / data-last-message，
   // 消息直接使用 <div role="article" aria-label="Message N of M">。
   const articles = Array.from(
-    document.querySelectorAll<HTMLElement>("[role='article'][aria-label^='Message ']"),
+    document.querySelectorAll<HTMLElement>("[role='article'][aria-label^='Message '], [role='article'][aria-label^='第']"),
   )
   for (let i = articles.length - 1; i >= 0; i -= 1) {
     const article = articles[i]
@@ -379,7 +382,7 @@ export function createClaudeAdapter(selectorOverrides?: SelectorOverrideMap): AI
 
   return {
     async writeText(text: string) {
-      const box = q<HTMLElement>(S.inputBox)
+      const box = locateComposerInput(S.inputBox)
       if (!box) throw new Error('claude input box not found')
       writeEditableValue(box, text, 'input-then-beforeinput')
     },
@@ -392,7 +395,7 @@ export function createClaudeAdapter(selectorOverrides?: SelectorOverrideMap): AI
     async sendMessage(text: string, image?: File, diagnostics?: AdapterDiagnostics) {
       lastSentText = text.trim()
       echoRetryUsed = false
-      const box = q<HTMLElement>(S.inputBox)
+      const box = locateComposerInput(S.inputBox)
       if (!box) {
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'input-locate', stage: 'failed', eventStatus: 'failed',
@@ -486,7 +489,7 @@ export function createClaudeAdapter(selectorOverrides?: SelectorOverrideMap): AI
     async attachImage(file: File) {
       // 非图片附件（ATTACH-01 / issue #35）：直塞 input 是 Plan A，paste 是 Plan B 兜底。
       if (!file.type.startsWith('image/')) {
-        const composer = q<HTMLElement>(S.inputBox)
+        const composer = locateComposerInput(S.inputBox)
         if (await attachFileWithFallback(file, composer)) return
         throw new Error('claude file upload failed')
       }
@@ -500,6 +503,8 @@ export function createClaudeAdapter(selectorOverrides?: SelectorOverrideMap): AI
 
     async getConversationState(): Promise<ConversationState> {
       const lastText = getLatestResponseText()
+      const assistantCount = Array.from(document.querySelectorAll<HTMLElement>("[role='article']"))
+        .filter((article) => isAiResponseArticle(article)).length
       // CAP-05：回答区读到的内容跟刚发的问题一字不差，大概率是提交没真正生效、
       // 回声回显。重新点一次发送按钮，最多一次，避免死循环；即使重试点击本身
       // 失败也不能把回声当成"已完成"，让下一轮轮询或最终超时接手。
@@ -510,11 +515,11 @@ export function createClaudeAdapter(selectorOverrides?: SelectorOverrideMap): AI
         } catch {
           // 重试点击失败：什么都不做，交由下一轮或最终超时处理。
         }
-        return { status: 'streaming', lastResponse: lastText, stopButtonDetected: false }
+        return { status: 'streaming', lastResponse: lastText, stopButtonDetected: false, assistantCount }
       }
       // 优先用选择器检测（最准确）
-      if (hasStopGeneratingButton(S, { requireVisible: true, textFallback: false })) return Promise.resolve({ status: 'streaming', lastResponse: lastText, stopButtonDetected: true })
-      if (q(S.continueButton)) return Promise.resolve({ status: 'paused', lastResponse: lastText, stopButtonDetected: false })
+      if (hasStopGeneratingButton(S, { requireVisible: true, textFallback: false })) return Promise.resolve({ status: 'streaming', lastResponse: lastText, stopButtonDetected: true, assistantCount })
+      if (q(S.continueButton)) return Promise.resolve({ status: 'paused', lastResponse: lastText, stopButtonDetected: false, assistantCount })
       // Claude 完成后会在最新回答内部提供可见操作栏；优先于 DOM 变化兜底。
       if (lastText && hasCompletionActionBar()) {
         return Promise.resolve({
@@ -522,16 +527,17 @@ export function createClaudeAdapter(selectorOverrides?: SelectorOverrideMap): AI
           lastResponse: lastText,
           stopButtonDetected: false,
           completionActionBarDetected: hasCompletionActionBar(),
+          assistantCount,
         })
       }
       // 选择器无关的兜底：基于 DOM 变化时间戳
       const timeSinceMutation = Date.now() - lastMutationTimestamp
       if (timeSinceMutation < 2000) {
-        return Promise.resolve({ status: 'streaming', lastResponse: lastText, stopButtonDetected: false })
+        return Promise.resolve({ status: 'streaming', lastResponse: lastText, stopButtonDetected: false, assistantCount })
       }
-      if (!lastText) return Promise.resolve({ status: 'idle', stopButtonDetected: false })
+      if (!lastText) return Promise.resolve({ status: 'idle', stopButtonDetected: false, assistantCount })
       // 有文本、无停止按钮、最近 2 秒无 DOM 变化 → 判定已完成
-      return Promise.resolve({ status: 'finished', lastResponse: lastText, stopButtonDetected: false })
+      return Promise.resolve({ status: 'finished', lastResponse: lastText, stopButtonDetected: false, assistantCount })
     },
   }
 }

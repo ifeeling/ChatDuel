@@ -2,6 +2,8 @@ import type { AIAdapter, AdapterDiagnostics, AdapterSendInternals } from '../bas
 import { emitDiagnostic } from '../shared/diagnostics'
 import { findFileInput } from '../shared/file-input'
 import { writeEditableValue, waitForSendAccepted } from '../shared/dom-write'
+import { parentAcross, querySelectorAllDeep, queryVisibleDeep } from '../shared/deep-query'
+import { locateComposerInput } from '../../content-scripts/native-composer-visibility'
 import {
   queryFirst,
   writeNativeTextareaValue,
@@ -273,7 +275,7 @@ async function attachFileToInput(file: File): Promise<boolean> {
 }
 
 async function pasteFileIntoComposer(file: File, selectors: DeepSeekSelectors): Promise<boolean> {
-  const box = queryFirst<HTMLElement>(selectors.inputBox)
+  const box = locateComposerInput(selectors.inputBox)
   if (!box) {
     logUploadAttempt('paste-drop', file, { ok: false, reason: 'composer not found' })
     return false
@@ -435,11 +437,11 @@ function findSendControl(selectors: DeepSeekSelectors): HTMLElement | null {
 
   // 使用全局选择器兜底（覆盖 DeepSeek 的 ds-button 类）
   for (const sel of DEFAULT_SEND_BUTTON_SELECTORS) {
-    const el = document.querySelector<HTMLElement>(sel)
+    const el = queryVisibleDeep<HTMLElement>(sel)
     if (el) return el
   }
 
-  const controls = [...document.querySelectorAll<HTMLElement>('button, [role="button"]')]
+  const controls = querySelectorAllDeep<HTMLElement>(document, 'button, [role="button"]')
     .filter((button) => {
       const isDisabled = (button instanceof HTMLButtonElement && button.disabled)
         || button.getAttribute('aria-disabled') === 'true'
@@ -456,11 +458,11 @@ function findSendControl(selectors: DeepSeekSelectors): HTMLElement | null {
   const textButton = controls.find((button) => /发送|send/i.test(button.textContent ?? ''))
   if (textButton) return textButton
 
-  const input = queryFirst<HTMLElement>(selectors.inputBox)
+  const input = locateComposerInput(selectors.inputBox)
   if (!input) return null
-  let scope: HTMLElement | null = input.parentElement
-  for (let depth = 0; scope && depth < 5; depth += 1, scope = scope.parentElement) {
-    const scopedControls = [...scope.querySelectorAll<HTMLElement>('button, [role="button"]')]
+  let scope: HTMLElement | null = parentAcross(input)
+  for (let depth = 0; scope && depth < 5; depth += 1, scope = parentAcross(scope)) {
+    const scopedControls = querySelectorAllDeep<HTMLElement>(scope, 'button, [role="button"]')
       .filter((button) => {
         const isDisabled = (button instanceof HTMLButtonElement && button.disabled)
           || button.getAttribute('aria-disabled') === 'true'
@@ -875,7 +877,7 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
 
   return {
     async writeText(text: string) {
-      const box = queryFirst<HTMLElement>(selectors.inputBox)
+      const box = locateComposerInput(selectors.inputBox)
       if (!box) throw new Error('deepseek input box not found')
       if (box instanceof HTMLTextAreaElement) {
         writeNativeTextareaValue(box, text)
@@ -885,7 +887,7 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
     },
 
     async triggerSend() {
-      const box = queryFirst<HTMLElement>(selectors.inputBox)
+      const box = locateComposerInput(selectors.inputBox)
       if (box) {
         box.focus()
         await new Promise((resolve) => setTimeout(resolve, 50))
@@ -925,7 +927,7 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
           throw new Error(IMAGE_MODE_REQUIRED_ERROR)
         }
       }
-      const box = queryFirst<HTMLElement>(selectors.inputBox)
+      const box = locateComposerInput(selectors.inputBox)
       if (!box) {
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'input-locate', stage: 'failed', eventStatus: 'failed',
@@ -971,7 +973,7 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
       // DeepSeek 的 paste 上传是异步的：先创建预览，再实际上传文件。
       // 需要足够等待让文件上传完成，否则发送时只发文字不发图片。
       await new Promise((resolve) => setTimeout(resolve, image ? 3000 : 200))
-      const currentBox = queryFirst<HTMLElement>(selectors.inputBox)
+      const currentBox = locateComposerInput(selectors.inputBox)
       if (!currentBox) {
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'input-locate', stage: 'failed', eventStatus: 'failed',
@@ -1030,7 +1032,7 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
       // 非图片附件（ATTACH-01 / issue #35）：直塞 input 是 Plan A，paste 是 Plan B 兜底——
       // 跟下面图片走的"paste 优先"顺序刻意不同，不改动已验证过的图片上传路径。
       if (!file.type.startsWith('image/')) {
-        const composer = queryFirst<HTMLElement>(selectors.inputBox)
+        const composer = locateComposerInput(selectors.inputBox)
         if (await attachFileWithFallback(file, composer, {
           inputOptions: { maxMs: 0, candidates: DEEPSEEK_FILE_INPUT_CANDIDATES, recurseIframes: false },
         })) return
@@ -1046,7 +1048,7 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
     },
 
     async getConversationState(): Promise<ConversationState> {
-      const hasInputBox = !!queryFirst(selectors.inputBox)
+      const hasInputBox = !!locateComposerInput(selectors.inputBox)
       logCaptureDebug({
         platform: 'deepseek',
         event: 'conversation-state-check',

@@ -1,5 +1,6 @@
 import { CLAUDE_SELECTOR_VERSION, createClaudeAdapter } from '../adapters/claude/adapter'
 import { bootContentScript } from '../adapters/shared/content-script-bootstrap'
+import { primeNativeComposerHidden } from './native-composer-visibility'
 import { createLoginProbeExtensionHandler } from '../adapters/shared/login-probe'
 import selectorsJson from '../adapters/claude/selectors.json'
 
@@ -378,6 +379,23 @@ function dumpSelectorDiagnostics(): void {
 // ── 主入口 ───────────────────────────────────────────────────────────
 
 async function boot(): Promise<void> {
+  primeNativeComposerHidden()
+  // a.claude.ai 这类内嵌页只负责藏原生界面。组织 cookie 和缓存清理只在 claude.ai 上做，
+  // 避免在内嵌页里再触发一次刷新。
+  if (location.hostname !== 'claude.ai') {
+    await bootContentScript({
+      platform: 'claude',
+      selectorVersion: CLAUDE_SELECTOR_VERSION,
+      createAdapter: createClaudeAdapter,
+      createExtensionHandler: createLoginProbeExtensionHandler({
+        platformName: 'Claude',
+        loginUrlKeywords: ['/login', '/login-conflict'],
+        loginBodyPattern: /log in|sign in|welcome back/i,
+      }),
+    })
+    return
+  }
+
   // ═══ 阶段 A：修复 lastActiveOrg cookie（最高优先级）═══
   // 这是 "Unsupported model" 的根因——iframe 分区缺少此 cookie。
   // 如果触发了 reload，本次 boot 在这里终止，等 reload 后重新进入。

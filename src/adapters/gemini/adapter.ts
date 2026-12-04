@@ -4,6 +4,8 @@ import { attachImageToFileInput } from '../shared/file-input'
 import { attachFileWithFallback } from '../shared/attachment-evidence'
 import { waitForSendAccepted } from '../shared/dom-write'
 import { hasStopGeneratingButton } from '../shared/ds-doubao-shared'
+import { queryVisibleDeep } from '../shared/deep-query'
+import { locateComposerInput } from '../../content-scripts/native-composer-visibility'
 import type { ConversationState } from '../../types'
 import { mergeSelectorOverrides, type SelectorOverrideMap } from '../../lib/remote-selector-config'
 import { cloneWithoutThinking, elementToMarkdownText } from '../../lib/dom-response-text'
@@ -73,7 +75,7 @@ function dispatchEnterKey(el: HTMLElement): void {
 // (modules/clipboard),handler 会读取 clipboardData 里的 image/* item,
 // 转 base64 嵌入 Delta。文档明确支持这条路。
 async function pasteImageIntoEditor(file: File): Promise<boolean> {
-  const editor = document.querySelector<HTMLElement>('div.ql-editor[contenteditable="true"]')
+  const editor = locateComposerInput(DEFAULT_SELECTORS.inputBox)
   if (!editor) return false
   // 必须 focus,Quill 的 paste 监听依赖光标位置
   editor.focus()
@@ -101,7 +103,7 @@ async function pasteImageIntoEditor(file: File): Promise<boolean> {
 // 等 Gemini 上传流水线跑完。
 // 标志: ql-editor 里出现 <img> 子节点(图片被插到富文本里),或 input 出现缩略图
 async function waitForUploadReady(maxMs = 3000): Promise<void> {
-  const editor = document.querySelector('div.ql-editor[contenteditable="true"]')
+  const editor = locateComposerInput(DEFAULT_SELECTORS.inputBox)
   if (!editor) return
   const start = Date.now()
   while (Date.now() - start < maxMs) {
@@ -137,14 +139,14 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
 
   return {
     async writeText(text: string) {
-      const box = q<HTMLElement>(S.inputBox)
+      const box = locateComposerInput(S.inputBox)
       if (!box) throw new Error('input box not found')
       writeQuillValue(box, text)
     },
 
     async triggerSend() {
       // Gemini send = keydown Enter(用户实测有效)
-      const box = q<HTMLElement>(S.inputBox)
+      const box = locateComposerInput(S.inputBox)
       if (box) {
         for (let attempt = 0; attempt < 3; attempt += 1) {
           dispatchEnterKey(box)
@@ -154,13 +156,13 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
         throw new Error('message was not accepted by Gemini editor')
       }
       // 退路:button.click
-      const btn = q<HTMLButtonElement>('button.submit') ?? q<HTMLButtonElement>(S.sendButton)
+      const btn = queryVisibleDeep<HTMLButtonElement>('button.submit') ?? queryVisibleDeep<HTMLButtonElement>(S.sendButton)
       if (!btn) throw new Error('send button not found')
       btn.click()
     },
 
     async sendMessage(text: string, image?: File, diagnostics?: AdapterDiagnostics) {
-      const box = q<HTMLElement>(S.inputBox)
+      const box = locateComposerInput(S.inputBox)
       if (!box) {
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'input-locate', stage: 'failed', eventStatus: 'failed',
@@ -236,7 +238,7 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
     async attachImage(file: File) {
       // 非图片附件（ATTACH-01 / issue #35）：直塞 input 是 Plan A，paste 是 Plan B 兜底。
       if (!file.type.startsWith('image/')) {
-        const composer = document.querySelector<HTMLElement>('div.ql-editor[contenteditable="true"]')
+        const composer = locateComposerInput(S.inputBox)
         if (await attachFileWithFallback(file, composer)) return
         throw new Error('gemini file upload failed')
       }
@@ -256,10 +258,11 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
     getConversationState(): Promise<ConversationState> {
       const responseEl = last<HTMLElement>(S.lastResponse)
       const lastText = responseEl ? elementToMarkdownText(cloneWithoutThinking(responseEl)) : ''
-      if (hasStopGeneratingButton(S, { requireVisible: false, textFallback: false })) return Promise.resolve({ status: 'streaming', lastResponse: lastText, stopButtonDetected: true })
-      if (q(S.continueButton)) return Promise.resolve({ status: 'paused', lastResponse: lastText, stopButtonDetected: false })
-      if (!lastText) return Promise.resolve({ status: 'idle', stopButtonDetected: false })
-      return Promise.resolve({ status: 'finished', lastResponse: lastText, stopButtonDetected: false })
+      const assistantCount = document.querySelectorAll('model-response').length
+      if (hasStopGeneratingButton(S, { requireVisible: false, textFallback: false })) return Promise.resolve({ status: 'streaming', lastResponse: lastText, stopButtonDetected: true, assistantCount })
+      if (q(S.continueButton)) return Promise.resolve({ status: 'paused', lastResponse: lastText, stopButtonDetected: false, assistantCount })
+      if (!lastText) return Promise.resolve({ status: 'idle', stopButtonDetected: false, assistantCount })
+      return Promise.resolve({ status: 'finished', lastResponse: lastText, stopButtonDetected: false, assistantCount })
     },
   }
 }

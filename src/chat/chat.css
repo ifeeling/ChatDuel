@@ -439,6 +439,10 @@ body { overflow: hidden; }
 #btn-summary {
   color: #ECBD55;
 }
+#btn-native-composer[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 
 /* composer-textbox-slot 是个固定高度的占位:只负责在这一行里占宽度和位置,
    自己永远不长高,所以两边的工具栏和 composer 的总高度永远不变。

@@ -23,6 +23,7 @@ export default defineConfig(({ mode }) => {
           chat: resolve(import.meta.dirname, 'src/chat/chat.html'),
           'service-worker': resolve(import.meta.dirname, 'src/background/service-worker.ts'),
           'content-chatgpt': resolve(import.meta.dirname, 'src/content-scripts/chatgpt-content.ts'),
+          'content-chatgpt-page': resolve(import.meta.dirname, 'src/content-scripts/chatgpt-page-world.ts'),
           'content-gemini': resolve(import.meta.dirname, 'src/content-scripts/gemini-content.ts'),
           'content-doubao': resolve(import.meta.dirname, 'src/content-scripts/doubao-content.ts'),
           'content-deepseek': resolve(import.meta.dirname, 'src/content-scripts/deepseek-content.ts'),

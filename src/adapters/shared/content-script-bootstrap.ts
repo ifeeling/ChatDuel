@@ -14,7 +14,9 @@
 import type { AIAdapter } from '../base'
 import type { AIPlatform } from '../../types'
 import type { SelectorOverrideMap } from '../../lib/remote-selector-config'
+import { loadUserSettings } from '../../lib/user-settings'
 import { loadSelectorConfig } from '../../content-scripts/selector-overrides'
+import { installNativeComposerVisibility, isEmbeddedDocument, primeNativeComposerHidden } from '../../content-scripts/native-composer-visibility'
 import {
   installContentScriptCommandBridge,
   type ContentScriptCommandExtensionHandler,
@@ -40,8 +42,10 @@ export interface BootContentScriptOptions {
  *   1. 加载选择器配置（远程覆盖优先）；
  *   2. 用配置创建平台适配器；
  *   3. 安装命令桥，把平台标识、适配器与选择器版本一并交给它。
+ *   4. 在嵌入页里按「原生界面」开关藏起或显示官方输入区。
  */
 export async function bootContentScript(options: BootContentScriptOptions): Promise<void> {
+  primeNativeComposerHidden()
   const selectorConfig = await loadSelectorConfig(options.platform, options.selectorVersion)
   const adapter = options.createAdapter(selectorConfig.selectors)
   installContentScriptCommandBridge({
@@ -50,4 +54,27 @@ export async function bootContentScript(options: BootContentScriptOptions): Prom
     selectorConfigVersion: selectorConfig.version,
     extensionHandler: options.createExtensionHandler?.(adapter),
   })
+  installNativeComposerVisibility({
+    document,
+    embedded: isEmbeddedDocument(),
+    inputSelector: readInputSelector(selectorConfig.selectors),
+    readVisible: async () => (await loadUserSettings()).nativeComposerVisible,
+    subscribe(onChange) {
+      const listener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
+        if (areaName !== 'local' || !changes.userSettings) return
+        const next = changes.userSettings.newValue as { nativeComposerVisible?: unknown } | undefined
+        onChange(next?.nativeComposerVisible !== false)
+      }
+      chrome.storage.onChanged.addListener(listener)
+      return () => chrome.storage.onChanged.removeListener(listener)
+    },
+  })
+}
+
+function readInputSelector(selectors: SelectorOverrideMap | undefined): string | undefined {
+  const inputBox = selectors?.inputBox
+  if (typeof inputBox === 'string' && inputBox.trim()) return inputBox
+  if (!Array.isArray(inputBox)) return undefined
+  const parts = inputBox.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+  return parts.length > 0 ? parts.join(', ') : undefined
 }

@@ -37,6 +37,7 @@
     "https://www.doubao.com/*",
     "https://chat.deepseek.com/*",
     "https://claude.ai/*",
+    "https://*.claude.ai/*",
     "https://chatduel.ifeeling.app/*",
     "https://api.github.com/*"
   ],
@@ -46,7 +47,21 @@
         "https://chatgpt.com/*"
       ],
       "js": [
+        "src/content-scripts/chatgpt-page-world.ts"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
         "src/content-scripts/chatgpt-content.ts"
+      ],
+      "css": [
+        "src/content-scripts/native-composer.css"
       ],
       "run_at": "document_idle",
       "all_frames": true
@@ -57,6 +72,9 @@
       ],
       "js": [
         "src/content-scripts/gemini-content.ts"
+      ],
+      "css": [
+        "src/content-scripts/native-composer.css"
       ],
       "run_at": "document_idle",
       "all_frames": true
@@ -69,6 +87,9 @@
       "js": [
         "src/content-scripts/doubao-content.ts"
       ],
+      "css": [
+        "src/content-scripts/native-composer.css"
+      ],
       "run_at": "document_idle",
       "all_frames": true
     },
@@ -79,15 +100,22 @@
       "js": [
         "src/content-scripts/deepseek-content.ts"
       ],
+      "css": [
+        "src/content-scripts/native-composer.css"
+      ],
       "run_at": "document_idle",
       "all_frames": true
     },
     {
       "matches": [
-        "https://claude.ai/*"
+        "https://claude.ai/*",
+        "https://*.claude.ai/*"
       ],
       "js": [
         "src/content-scripts/claude-content.ts"
+      ],
+      "css": [
+        "src/content-scripts/native-composer.css"
       ],
       "run_at": "document_idle",
       "all_frames": true

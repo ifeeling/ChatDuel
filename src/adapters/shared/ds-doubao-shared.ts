@@ -8,13 +8,34 @@
 // 说明：本模块只承载两平台「行为完全一致」的助手函数。选择器配置、回答候选评分、
 // 附件挂载、视觉模式切换等平台专属逻辑仍各自保留在适配器内，不属于此处范围。
 
-// 按优先级在 document 中查找第一个命中的元素。DeepSeek 与豆包通用，无平台分支。
+import { locateComposerInput } from '../../content-scripts/native-composer-visibility'
+import { parentAcross, querySelectorAllDeep } from './deep-query'
+
+const LAID_OUT_MIN_PX = 8
+
+function isLaidOut(element: Element): boolean {
+  const rect = element.getBoundingClientRect()
+  return rect.width >= LAID_OUT_MIN_PX && rect.height >= LAID_OUT_MIN_PX
+}
+
+function lowest<T extends Element>(items: T[]): T {
+  return items.reduce((best, item) => (
+    item.getBoundingClientRect().bottom >= best.getBoundingClientRect().bottom ? item : best
+  ))
+}
+
+// 按优先级查找。普通页面没有时，进到网页内部封装里找。
+// 测不到宽高时仍返回最先命中的选择器，避免改变现有测试；页面上真有尺寸时取最靠下的可见项。
 export function queryFirst<T extends Element = Element>(selectors: string[]): T | null {
+  const groups: T[][] = []
   for (const selector of selectors) {
-    const el = document.querySelector<T>(selector)
-    if (el) return el
+    const found = querySelectorAllDeep<T>(document, selector)
+    if (found.length > 0) groups.push(found)
   }
-  return null
+  if (groups.length === 0) return null
+  const laid = [...new Set(groups.flat())].filter(isLaidOut)
+  if (laid.length > 0) return lowest(laid)
+  return groups[0][0]
 }
 
 // 往原生 textarea 写值：走 prototype 上的 value setter（绕过 React 受控拦截），
@@ -114,9 +135,14 @@ export function isVisibleElement(el: HTMLElement): boolean {
   let current: HTMLElement | null = el
   while (current) {
     if (current.hidden || current.getAttribute('aria-hidden') === 'true') return false
-    const style = getComputedStyle(current)
+    let style: CSSStyleDeclaration | undefined
+    try {
+      style = getComputedStyle(current)
+    } catch {
+      return false
+    }
     if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false
-    current = current.parentElement
+    current = parentAcross(current)
   }
   return true
 }
@@ -134,12 +160,13 @@ export function hasStopGeneratingButton(
   const stopButtons = typeof selectors.stopButton === 'string' ? [selectors.stopButton] : selectors.stopButton
 
   for (const sel of stopButtons) {
-    const matches = Array.from(document.querySelectorAll<HTMLElement>(sel))
+    const matches = querySelectorAllDeep<HTMLElement>(document, sel)
     if (requireVisible ? matches.some(isVisibleElement) : matches.length > 0) return true
   }
 
   if (textFallback) {
-    return [...document.querySelectorAll<HTMLElement>('button, [role="button"]')].some((button) => {
+    return querySelectorAllDeep<HTMLElement>(document, 'button, [role="button"]').some((button) => {
+      if (requireVisible && !isVisibleElement(button)) return false
       const marker = [
         button.getAttribute('aria-label') ?? '',
         button.getAttribute('title') ?? '',
@@ -195,7 +222,7 @@ export function hasPendingContent(
   selectors: { inputBox: string[] },
   readsEditableTextContent: boolean,
 ): boolean {
-  const box = queryFirst<HTMLElement>(selectors.inputBox)
+  const box = locateComposerInput(selectors.inputBox)
   if (!box) return false
   let text = ''
   if (box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement) {

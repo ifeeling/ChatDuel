@@ -6,6 +6,8 @@ export interface ResponseProbe {
   text?: string
   status?: StreamStatus
   stopButtonDetected?: boolean
+  /** 助手消息条数已经增加，且这一轮已经结束。回答文字和上一轮相同也要收下。 */
+  turnAdvanced?: boolean
 }
 
 export interface ResponseCaptureProgress {
@@ -108,7 +110,7 @@ export function evaluateResponseCapture(
   const isActive = probe.status ? ACTIVE_STATUSES.includes(probe.status) : false
   const activeGenerationObserved = isActive && probe.stopButtonDetected === true
 
-  if (!text || text === baselineText) {
+  if (!text || (text === baselineText && !probe.turnAdvanced)) {
     logCaptureDebug({
       platform: undefined,
       event: 'evaluate-capture',

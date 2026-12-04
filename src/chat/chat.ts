@@ -163,6 +163,7 @@ const btnSummary = $<HTMLButtonElement>('#btn-summary')
 const btnHistory = $<HTMLButtonElement>('#btn-history')
 const btnConversations = $<HTMLButtonElement>('#btn-conversations')
 const btnAddPanel = $<HTMLButtonElement>('#btn-add-panel')
+const btnNativeComposer = $<HTMLButtonElement>('#btn-native-composer')
 const btnSettings = $<HTMLButtonElement>('#btn-settings')
 const btnExpandInput = $<HTMLButtonElement>('#btn-expand-input')
 const btnImage = $<HTMLButtonElement>('#btn-image')
@@ -383,6 +384,7 @@ function applyStaticUiLanguage(language: UserLanguage) {
   setElementAriaLabel('#btn-history', t(language, 'toolbar.recordsTitle'))
   setElementAriaLabel('#btn-conversations', t(language, 'toolbar.officialChatsTitle'))
   setElementAriaLabel('#btn-add-panel', t(language, 'toolbar.addAiTitle'))
+  setElementAriaLabel('#btn-native-composer', t(language, 'toolbar.nativeComposer'))
   setElementAriaLabel('#btn-expand-input', t(language, composer.classList.contains('expanded') ? 'toolbar.collapseInput' : 'toolbar.expandInput'))
   setElementAriaLabel('#btn-send', t(language, 'toolbar.send'))
   inputEl.placeholder = t(language, 'input.placeholder')
@@ -1032,6 +1034,7 @@ function applyUserSettings(settings: UserSettings) {
 
   syncSplitters()
   btnAddPanel.hidden = false
+  btnNativeComposer.setAttribute('aria-pressed', settings.nativeComposerVisible ? 'true' : 'false')
   const canTransfer = platformsWithCapability('supportsLastResponse').length >= 1 && platformsWithCapability('supportsText').length >= 2
   document.querySelectorAll<HTMLButtonElement>('.panel-transfer').forEach((btn) => {
     const platform = btn.dataset.platform as AIPlatform | undefined
@@ -1537,6 +1540,7 @@ async function onSaveSettings() {
     diagnosticEnabled: settingDiagnosticEnabled.checked,
     diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
     promptOptimizationEnabled: settingPromptOptimizationEnabled.checked,
+    nativeComposerVisible: userSettings.nativeComposerVisible,
     promptTemplates: promptTemplateDrafts,
     promptTemplateCustomizations: promptTemplateCustomizationDrafts,
   }
@@ -3639,6 +3643,7 @@ async function onSwitchPanel(source: AIPlatform, target: AIPlatform) {
     diagnosticEnabled: userSettings.diagnosticEnabled,
     diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
     promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
+    nativeComposerVisible: userSettings.nativeComposerVisible,
     promptTemplates: userSettings.promptTemplates,
     promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
   }
@@ -3662,6 +3667,7 @@ async function onAddPanel(platform: AIPlatform) {
     diagnosticEnabled: userSettings.diagnosticEnabled,
     diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
     promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
+    nativeComposerVisible: userSettings.nativeComposerVisible,
     promptTemplates: userSettings.promptTemplates,
     promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
   }, t(userSettings.language, 'panelMenu.added'), t(userSettings.language, 'panelMenu.addFailed'))
@@ -3682,6 +3688,7 @@ async function onClosePanel(platform: AIPlatform) {
     diagnosticEnabled: userSettings.diagnosticEnabled,
     diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
     promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
+    nativeComposerVisible: userSettings.nativeComposerVisible,
     promptTemplates: userSettings.promptTemplates,
     promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
   }, t(userSettings.language, 'panelMenu.closed'), t(userSettings.language, 'panelMenu.closeFailed'))
@@ -3736,6 +3743,18 @@ function bindEvents() {
     })
   })
 
+  btnNativeComposer.addEventListener('click', () => {
+    // 只改开关和存储。不要重排面板，否则 Chrome 会重新加载里面的网页。
+    const nativeComposerVisible = !userSettings.nativeComposerVisible
+    void saveUserSettings({ nativeComposerVisible })
+      .then((saved) => {
+        userSettings = saved
+        btnNativeComposer.setAttribute('aria-pressed', saved.nativeComposerVisible ? 'true' : 'false')
+      })
+      .catch((error) => {
+        console.error('[AIChatRoom chat] native composer visibility failed', error)
+      })
+  })
   sendBtn.addEventListener('click', () => void onSend())
   btnStopWaiting.addEventListener('click', stopWaiting)
   inputEl.addEventListener('keydown', (e) => {
