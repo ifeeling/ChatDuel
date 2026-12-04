@@ -61,7 +61,7 @@ export function createLoginProbe(opts: LoginProbeOptions): LoginProbe {
  * `get-state` 命令处理器工厂：adapter 探测失败或明确报错时，退回登录探针判断。
  *
  * 5 个平台 content-script 里对 get-state 的处理原先逐字重复（仅探针 options 不同）；
- * 这里把"拿 adapter 状态、失败退回探针、error 状态也用探针复核"这段收敛成一个工厂，
+ * 这里把「拿 adapter 状态、error 状态用探针复核」收敛成一个工厂。适配器抛错不在这里吞掉。
  * 直接匹配 `BootContentScriptOptions.createExtensionHandler` 的签名，可以整体赋值。
  * 需要额外命令（如 DeepSeek 的 get-conversation-url）的 content-script 自行包一层。
  */
@@ -71,7 +71,10 @@ export function createLoginProbeExtensionHandler(
   const probe = createLoginProbe(opts)
   return (adapter) => async ({ command }): Promise<ContentScriptCommandExtensionResult> => {
     if (command !== 'get-state') return { handled: false }
-    const state = await adapter.getConversationState().catch(() => probe.getProbeState())
+    // 适配器抛错要原样传出去。命令桥会写成 ok:false 和错误原文。
+    // 以前在这里吞掉，页面上有输入框时就变成「空闲」，真机上看起来像还在等回答。
+    // 适配器自己返回的 error 状态仍交给登录探针，用来区分未登录和输入框还没出现。
+    const state = await adapter.getConversationState()
     return {
       handled: true,
       data: state.status === 'error' ? probe.getProbeState() : state,
