@@ -29,3 +29,6 @@ scripts
 
 # 真机验证用的临时 Playwright profile(存了登录 cookie, 仅本机保留)
 .playwright-real-verify-profile/
+
+# 改动前观察期本地备份（不提交仓库，避免触发本地构建指纹 dirty 标记）
+backup/
