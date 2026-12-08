@@ -1,0 +1,41 @@
+# 公开代码仓（ifeeling/ChatDuel）轻量 CI 门禁
+# 边界说明：单元测试目录 tests/ 存放在私有仓库（ifeeling/ChatDuel-extension-private），
+# 云端公开仓无法访问私有测试，因此此处负责兜底 TypeScript 类型检查与 Vite/CRX 构建不破；
+# 完整单元测试由本机 pre-commit 钩子或本地执行 npm test 兜底。
+name: Typecheck and Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck-and-build:
+    name: Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build extension bundle
+        run: npm run build

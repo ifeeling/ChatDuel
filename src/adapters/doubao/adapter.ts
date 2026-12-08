@@ -15,7 +15,6 @@ import {
   elementMarker,
   hasDirectResponseActions,
   hasStopGeneratingButton,
-  isResponseActionBar,
   isUserMessage,
   dispatchEnter,
   hasPendingContent,
@@ -351,9 +350,36 @@ function removeTrailingSuggestionLines(text: string): string {
   return lines.slice(0, keepCount).join('\n')
 }
 
+const ACTION_BAR_MARKER_RE = /\b(actions?|toolbar|operate|feedback|copy|regenerate)\b/i
+const ACTION_BAR_TEXT_KEYWORD_RE = /复制|重新生成|点赞|点踩|分享|copy|regenerate/i
+const ACTION_BAR_ONLY_TEXT_RE = /^(?:(?:复制|重新生成|点赞|点踩|分享|更多|copy|regenerate|like|dislike|share|more)\s*)+$/i
+
 function isTimeOnlyText(text: string): boolean {
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
   return lines.length > 0 && lines.every((line) => /^(?:免费\s*)?(?:今天|昨天|前天)?\s*\d{1,2}:\d{2}$/u.test(line))
+}
+
+function isStandaloneResponseActionBar(el: HTMLElement): boolean {
+  if (el.matches(COMPLETION_ACTION_BAR_SELECTORS.join(','))) return true
+  const marker = elementMarker(el)
+  if (ACTION_BAR_MARKER_RE.test(marker)) return true
+  if (/\bmd-box\b|markdown/i.test(marker)) return false
+
+  const fullText = normalizeText(el.textContent ?? '')
+  if (!ACTION_BAR_TEXT_KEYWORD_RE.test(fullText)) return false
+
+  // 无语义 class 的独立操作条：仅当去掉内部按钮后只剩空文本或纯时间，
+  // 或整段文字全部由操作词构成时才排除，避免误杀带工具栏子节点或正文提到「复制/分享」的正式回答。
+  if (el.querySelector('button, [role="button"]')) {
+    const clone = el.cloneNode(true) as HTMLElement
+    for (const btn of clone.querySelectorAll('button, [role="button"]')) {
+      btn.remove()
+    }
+    const nonButtonText = normalizeText(clone.textContent ?? '')
+    return nonButtonText.length === 0 || isTimeOnlyText(nonButtonText)
+  }
+
+  return ACTION_BAR_ONLY_TEXT_RE.test(fullText)
 }
 
 function isSearchLoadingText(text: string): boolean {
@@ -417,7 +443,7 @@ function getLatestResponseCandidate(
   const candidates = responseCursor.sinceAnchor(rawCandidates)
     .map((el, index) => ({ el, text: elementText(el), score: responseCandidateScore(el), index }))
     .filter((candidate) => candidate.text.length > 0)
-    .filter((candidate) => !isResponseActionBar(candidate.el))
+    .filter((candidate) => !isStandaloneResponseActionBar(candidate.el))
     .filter((candidate) => !isTimeOnlyText(candidate.text))
     .filter((candidate) => !excludedTexts.has(normalizeText(candidate.text)))
     .filter((candidate) => !isSearchLoadingText(candidate.text))
