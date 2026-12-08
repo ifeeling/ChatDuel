@@ -58,6 +58,7 @@ export interface PlatformCommunicationDependencies {
     operation: string
     timeoutMs: number
   }): void
+  onBridgeReady?(platform: AIPlatform): void
 }
 
 export interface PlatformCommunication {
@@ -124,6 +125,7 @@ export function createPlatformCommunication(
       const waiters = readyWaiters[data.platform]
       readyWaiters[data.platform] = []
       for (const waiter of waiters) waiter(true)
+      dependencies.onBridgeReady?.(data.platform)
       console.log('[AIChatRoom chat] ready:', data.platform)
     }
   })
@@ -259,7 +261,8 @@ export function createPlatformCommunication(
       timeoutOperation,
     )
     if (firstResult) return firstResult
-    if (!await reestablishCommandBridge(platform)) return null
+    // 已经建立过连接的面板在流式输出或深色主题重绘时可能短暂阻塞；此时不强刷 iframe 避免丢失当前对话。
+    if (!ready[platform] && !await reestablishCommandBridge(platform)) return null
     return waitForCommandBridgeReply(
       platform,
       command,

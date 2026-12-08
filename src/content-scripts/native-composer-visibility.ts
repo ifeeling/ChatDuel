@@ -46,10 +46,45 @@ export interface NativeComposerVisibilityOptions {
   subscribe: (onChange: (visible: boolean) => void) => () => void
 }
 
-function proseText(element: HTMLElement): string {
-  const clone = element.cloneNode(true) as HTMLElement
-  clone.querySelectorAll(CONTROL_SELECTOR).forEach((node) => node.remove())
-  return (clone.textContent ?? '').replace(/\s+/g, ' ').trim()
+function appendNormalizedChunk(state: { length: number; endsWithSpace: boolean; hasPunctuation: boolean }, raw: string): void {
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0') {
+      if (state.length > 0 && !state.endsWithSpace) {
+        state.length += 1
+        state.endsWithSpace = true
+      }
+      continue
+    }
+    state.length += 1
+    state.endsWithSpace = false
+    if (SENTENCE_PUNCTUATION.test(ch)) state.hasPunctuation = true
+  }
+}
+
+/** 零拷贝统计可见散文文本是否达到长度或包含句末标点，跳过控件和脚本子树并支持提前终止。 */
+function matchesProseThreshold(element: HTMLElement, minLength: number, matchPunctuation: boolean): boolean {
+  const state = { length: 0, endsWithSpace: false, hasPunctuation: false }
+  const stack: Node[] = [element]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if (node.nodeType === Node.TEXT_NODE) {
+      appendNormalizedChunk(state, node.textContent ?? '')
+      if ((matchPunctuation && state.hasPunctuation) || state.length >= minLength) {
+        return true
+      }
+      continue
+    }
+    if (node !== element && node instanceof HTMLElement) {
+      if (node.matches(CONTROL_SELECTOR) || node.matches(NOT_PAGE_CONTENT)) continue
+    }
+    const children = node.childNodes
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      stack.push(children[i])
+    }
+  }
+  const effectiveLength = state.endsWithSpace ? state.length - 1 : state.length
+  return (matchPunctuation && state.hasPunctuation) || effectiveLength >= minLength
 }
 
 function shadowContainsPage(element: HTMLElement): boolean {
@@ -68,8 +103,7 @@ function isPageBlock(element: HTMLElement): boolean {
   for (const node of element.querySelectorAll('*')) {
     if (node instanceof HTMLElement && shadowContainsPage(node)) return true
   }
-  const prose = proseText(element)
-  return SENTENCE_PUNCTUATION.test(prose) || prose.length >= PAGE_PROSE_LENGTH
+  return matchesProseThreshold(element, PAGE_PROSE_LENGTH, true)
 }
 
 // 短回复没有句号，气泡也不高。只看高度会继续往上包，把整栏对话藏成一块空白。
@@ -80,7 +114,7 @@ function hasConversationText(element: HTMLElement): boolean {
   const height = Math.max(rect.height, element.scrollHeight)
   // 不到一行高的是输入区里的标签，不是消息。没布局时（测试环境）也不拿字数判断。
   if (height < 64) return false
-  return proseText(element).length >= 8
+  return matchesProseThreshold(element, 8, false)
 }
 
 /** 回答标题在内部封装里时，querySelector 看不到，但这样的盒子不能当输入区藏。 */
@@ -199,11 +233,16 @@ function viewHeight(root: ParentNode): number {
 
 /** 标准输入框对不上时，用最靠下、最宽的那条按钮栏。页头和回答旁边的复制按钮不在这条上。 */
 function findBottomChrome(root: ParentNode): HTMLElement | null {
-  const buttons = querySelectorAllDeep<HTMLElement>(root, 'button, [role="button"]')
-  const shells = [...new Set(buttons.map((button) => findNativeComposerShell(button)))]
+  const height = viewHeight(root)
+  const allButtons = querySelectorAllDeep<HTMLElement>(root, 'button, [role="button"]')
+  const sizedButtons = allButtons.filter(isLaidOut)
+  // 当按钮本身在测试里没设尺寸但外层表单设了尺寸时，回退用全量按钮；真实页面里只看有尺寸且在下半屏的按钮。
+  const candidateButtons = sizedButtons.length > 0
+    ? (height > 0 ? sizedButtons.filter((button) => boxBottom(button) >= height * 0.55) : sizedButtons)
+    : allButtons
+  const shells = [...new Set(candidateButtons.map((button) => findNativeComposerShell(button)))]
     .filter((shell) => isLaidOut(shell) && !isPageBlock(shell))
   if (shells.length === 0) return null
-  const height = viewHeight(root)
   const low = height > 0 ? shells.filter((shell) => boxBottom(shell) >= height * 0.55) : shells
   if (low.length === 0) return null
   const maxBottom = Math.max(...low.map(boxBottom))
@@ -219,12 +258,15 @@ function chooseComposerShell(root: ParentNode, input: HTMLElement | null): HTMLE
   const known = input ? closestKnownComposer(input) : null
   if (known && !coversConversation(known)) return known
   const fromInput = input ? findNativeComposerShell(input) : null
+  // 输入框自身已经定位且有尺寸时，不再全页扫底部按钮栏，避免流式输出期间重复爬树卡死主线程。
+  if (fromInput && isLaidOut(fromInput)) {
+    return coversConversation(fromInput) ? null : fromInput
+  }
   const chrome = findBottomChrome(root)
   const picked = !fromInput
     ? chrome
     : (
       chrome
-      && !isLaidOut(fromInput)
       && isLaidOut(chrome)
       && boxBottom(chrome) > boxBottom(fromInput) + LAID_OUT_MIN_PX
     )
@@ -248,7 +290,7 @@ export function locateComposerInput(selector: string | readonly string[]): HTMLE
 }
 
 function ownerDocumentOf(root: ParentNode): Document | null {
-  if (root instanceof Document) return root
+  if (typeof Document !== 'undefined' && root instanceof Document) return root
   return root.ownerDocument
 }
 
@@ -303,6 +345,7 @@ export function applyNativeComposerVisibility(
 }
 
 const REAPPLY_INTERVAL_MS = 2000
+const MUTATION_THROTTLE_MS = 250
 
 function hideIsAlreadyHolding(doc: Document): boolean {
   const marked = doc.querySelector<HTMLElement>(`[${NATIVE_COMPOSER_ATTR}="hidden"]`)
@@ -323,26 +366,55 @@ export function installNativeComposerVisibility(options: NativeComposerVisibilit
   let ready = false
   let disposed = false
   let timer = 0
+  let markedShellCache: HTMLElement | null = null
   const apply = () => {
     if (disposed) return
     applyNativeComposerVisibility(options.document, ready ? visible : false, selector)
+    markedShellCache = options.document.querySelector<HTMLElement>(`[${NATIVE_COMPOSER_ATTR}="hidden"]`)
   }
   const armTimer = () => {
-    window.clearInterval(timer)
+    globalThis.clearInterval(timer)
     timer = 0
     if (disposed || visible) return
-    timer = window.setInterval(apply, REAPPLY_INTERVAL_MS)
+    timer = globalThis.setInterval(apply, REAPPLY_INTERVAL_MS) as unknown as number
   }
   let scheduled = false
-  const schedule = () => {
-    if (scheduled || disposed) return
-    scheduled = true
-    queueMicrotask(() => {
-      scheduled = false
-      apply()
-    })
-  }
+  let trailingTimer = 0
+  let lastMutationRunAt = 0
   const observer = new MutationObserver(() => schedule())
+  const runApply = () => {
+    apply()
+    // 丢弃自己设置隐藏属性产生的变更记录，避免自身写入触发下一轮无意义冷却。
+    observer.takeRecords()
+  }
+  const hasConnectedMarkedShell = () => !!markedShellCache && markedShellCache.isConnected
+  function schedule() {
+    if (scheduled || disposed) return
+    const elapsed = Date.now() - lastMutationRunAt
+    // 若页面刚把旧输入区整个拆掉（marked 已不在文档里），立即补藏新输入框；
+    // 否则流式输出期间的高频 DOM 变动按 250ms 节流合并。
+    if (lastMutationRunAt === 0 || elapsed >= MUTATION_THROTTLE_MS || !hasConnectedMarkedShell()) {
+      scheduled = true
+      queueMicrotask(() => {
+        scheduled = false
+        if (disposed) return
+        if (trailingTimer) {
+          globalThis.clearTimeout(trailingTimer)
+          trailingTimer = 0
+        }
+        lastMutationRunAt = Date.now()
+        runApply()
+      })
+      return
+    }
+    if (trailingTimer) return
+    trailingTimer = globalThis.setTimeout(() => {
+      trailingTimer = 0
+      if (disposed) return
+      lastMutationRunAt = Date.now()
+      runApply()
+    }, MUTATION_THROTTLE_MS - elapsed) as unknown as number
+  }
   observer.observe(options.document.documentElement, {
     childList: true,
     subtree: true,
@@ -352,21 +424,22 @@ export function installNativeComposerVisibility(options: NativeComposerVisibilit
   const unsubscribe = options.subscribe((next) => {
     ready = true
     visible = next
-    apply()
+    runApply()
     armTimer()
   })
   void options.readVisible().then((next) => {
     if (disposed) return
     ready = true
     visible = next
-    apply()
+    runApply()
     armTimer()
   })
-  apply()
+  runApply()
   armTimer()
   return () => {
     disposed = true
-    window.clearInterval(timer)
+    globalThis.clearInterval(timer)
+    globalThis.clearTimeout(trailingTimer)
     observer.disconnect()
     unsubscribe()
     applyNativeComposerVisibility(options.document, true, selector)

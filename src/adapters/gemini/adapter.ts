@@ -119,10 +119,117 @@ function editorHasPendingContent(editor: HTMLElement): boolean {
   return text.length > 0 || !!editor.querySelector('img')
 }
 
-// 「发送已被接受」判定：出现停止生成按钮，或输入框已清空（无待发内容）。
-// 供 triggerSend / sendMessage 的轮询复用，避免两处写法漂移。
-function isSendAccepted(editor: HTMLElement, selectors: GeminiSelectors): boolean {
-  return hasStopGeneratingButton(selectors, { requireVisible: false, textFallback: false }) || !editorHasPendingContent(editor)
+const GEMINI_GENERIC_THINKING_SELECTOR = [
+  'details',
+  '[data-testid*="thinking" i]',
+  '[data-testid*="reasoning" i]',
+  '[class*="thinking" i]',
+  '[class*="reasoning" i]',
+  '[aria-label*="thinking" i]',
+  '[aria-label*="reasoning" i]',
+  '[aria-label*="思考" i]',
+  '[aria-label*="推理" i]',
+  '.sr-only',
+].join(', ')
+
+const GEMINI_THOUGHT_CONTAINER_SELECTOR = [
+  'model-thoughts',
+  '[data-test-id*="thought" i]',
+  '.cdk-visually-hidden',
+  '.visually-hidden',
+].join(', ')
+
+const GEMINI_ANSWER_NOW_BUTTON_RE = /^(立即回答|跳过思考|Answer now|Skip thinking)$/i
+const GEMINI_SPEAKER_ONLY_RE = /^(?:#{1,6}\s+)?Gemini(?:\s*(?:说|said))?$/i
+const GEMINI_SPEAKER_PREFIX_RE = /^(?:#{1,6}\s+)?Gemini(?:\s*\n+\s*|\s+)(?:说|said)(?:\s*\n+|$)/i
+
+function isElementAvailable(el: HTMLElement): boolean {
+  return !el.hidden && el.getAttribute('aria-hidden') !== 'true'
+}
+
+/** 剥除 Gemini 无障碍说话人标题（如 `###### Gemini\n\n说`），避免思考阶段被当成正式回答落盘。 */
+function stripGeminiSpeakerPlaceholder(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return ''
+  if (GEMINI_SPEAKER_ONLY_RE.test(trimmed)) return ''
+  return trimmed.replace(GEMINI_SPEAKER_PREFIX_RE, '').trim()
+}
+
+function hasRemainingNonThinkingText(clone: HTMLElement): boolean {
+  const probe = clone.cloneNode(true) as HTMLElement
+  probe.querySelectorAll('button, svg, img, style, script').forEach((n) => n.remove())
+  return stripGeminiSpeakerPlaceholder(probe.textContent ?? '').length > 0
+}
+
+/**
+ * 提取 Gemini 正式回答文本：
+ * - 优先读取内嵌 <message-content>（现代 Gemini 思考期间它为空，避免误抓说话人标题或思考文案）；
+ * - 无内嵌 <message-content> 时，先移除思考容器并校验剩余文本非空，防止 stripThinkingNodes 兜底还原思考内容。
+ */
+function extractGeminiResponseText(responseEl: HTMLElement): string {
+  const nestedContent = responseEl.querySelector<HTMLElement>('message-content')
+  if (nestedContent) {
+    return stripGeminiSpeakerPlaceholder(elementToMarkdownText(cloneWithoutThinking(nestedContent)))
+  }
+
+  const clone = responseEl.cloneNode(true) as HTMLElement
+  clone.querySelectorAll(GEMINI_THOUGHT_CONTAINER_SELECTOR).forEach((n) => n.remove())
+  if (!hasRemainingNonThinkingText(clone)) return ''
+
+  const afterGenericThinking = clone.cloneNode(true) as HTMLElement
+  afterGenericThinking.querySelectorAll(GEMINI_GENERIC_THINKING_SELECTOR).forEach((n) => n.remove())
+  if (!hasRemainingNonThinkingText(afterGenericThinking)) return ''
+
+  return stripGeminiSpeakerPlaceholder(elementToMarkdownText(cloneWithoutThinking(clone)))
+}
+
+function hasActiveAnswerNowButton(scope: ParentNode | null | undefined): boolean {
+  if (!scope) return false
+  for (const btn of scope.querySelectorAll<HTMLElement>('button, [role="button"]')) {
+    if (!isElementAvailable(btn)) continue
+    const label = `${btn.textContent ?? ''} ${btn.getAttribute('aria-label') ?? ''}`.replace(/\s+/g, ' ').trim()
+    const text = (btn.textContent ?? '').replace(/\s+/g, ' ').trim()
+    const aria = (btn.getAttribute('aria-label') ?? '').replace(/\s+/g, ' ').trim()
+    if (GEMINI_ANSWER_NOW_BUTTON_RE.test(text) || GEMINI_ANSWER_NOW_BUTTON_RE.test(aria) || GEMINI_ANSWER_NOW_BUTTON_RE.test(label)) {
+      return true
+    }
+  }
+  return false
+}
+
+/** 判断 Gemini 是否仍在思考或生成（覆盖常规停止按钮、Neon「立即回答」按钮及加载指示器）。 */
+function isGeminiGenerating(responseEl: HTMLElement | null, selectors: GeminiSelectors): boolean {
+  if (hasStopGeneratingButton(selectors, { requireVisible: false, textFallback: false })) return true
+  if (hasActiveAnswerNowButton(responseEl)) return true
+  const thoughts = document.querySelectorAll<HTMLElement>('model-thoughts')
+  const latestThought = thoughts.length > 0 ? thoughts[thoughts.length - 1] : null
+  if (hasActiveAnswerNowButton(latestThought)) return true
+  if (responseEl) {
+    for (const indicator of responseEl.querySelectorAll<HTMLElement>(
+      '[aria-busy="true"], mat-progress-spinner, [class*="thinking-indicator" i], [class*="loading-spinner" i]',
+    )) {
+      if (isElementAvailable(indicator)) return true
+    }
+  }
+  return false
+}
+
+// 「发送已被接受」判定：出现生成态、对话轮次增加、原输入框已被页面销毁重建且新框非堵塞，或原框已清空。
+function isSendAccepted(
+  initialBox: HTMLElement,
+  selectors: GeminiSelectors,
+  userCountBefore: number,
+  responseCountBefore: number,
+  responseEl: HTMLElement | null,
+): boolean {
+  if (isGeminiGenerating(responseEl, selectors)) return true
+  if (document.querySelectorAll(selectors.userMessage).length > userCountBefore) return true
+  if (document.querySelectorAll(selectors.lastResponse).length > responseCountBefore) return true
+  if (!initialBox.isConnected) {
+    const liveBox = locateComposerInput(selectors.inputBox)
+    return !liveBox || !editorHasPendingContent(liveBox)
+  }
+  return !editorHasPendingContent(initialBox)
 }
 
 export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AIAdapter & AdapterSendInternals {
@@ -146,11 +253,26 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
 
     async triggerSend() {
       // Gemini send = keydown Enter(用户实测有效)
-      const box = locateComposerInput(S.inputBox)
-      if (box) {
+      const initialBox = locateComposerInput(S.inputBox)
+      if (initialBox) {
+        const userCountBefore = document.querySelectorAll(S.userMessage).length
+        const responseCountBefore = document.querySelectorAll(S.lastResponse).length
         for (let attempt = 0; attempt < 3; attempt += 1) {
-          dispatchEnterKey(box)
-          if (await waitForSendAccepted(() => isSendAccepted(box, S))) return
+          if (attempt > 0 && isSendAccepted(initialBox, S, userCountBefore, responseCountBefore, last<HTMLElement>(S.lastResponse))) {
+            return
+          }
+          const activeBox = initialBox.isConnected ? initialBox : locateComposerInput(S.inputBox)
+          if (!activeBox) {
+            if (isSendAccepted(initialBox, S, userCountBefore, responseCountBefore, last<HTMLElement>(S.lastResponse))) {
+              return
+            }
+            break
+          }
+          dispatchEnterKey(activeBox)
+          if (await waitForSendAccepted(
+            () => isSendAccepted(initialBox, S, userCountBefore, responseCountBefore, last<HTMLElement>(S.lastResponse)),
+            1200,
+          )) return
           await sleep(250)
         }
         throw new Error('message was not accepted by Gemini editor')
@@ -211,15 +333,38 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
       }
       // Quill 同步需要时间
       await sleep(200)
+      const userCountBefore = document.querySelectorAll(S.userMessage).length
+      const responseCountBefore = document.querySelectorAll(S.lastResponse).length
       for (let attempt = 1; attempt <= 3; attempt += 1) {
-        dispatchEnterKey(box)
+        if (attempt > 1 && isSendAccepted(box, S, userCountBefore, responseCountBefore, last<HTMLElement>(S.lastResponse))) {
+          emitDiagnostic(diagnostics, {
+            component: 'platform-adapter', operation: 'send-ack', stage: 'accepted', eventStatus: 'succeeded',
+            retryNumber: attempt - 1, retryCount: attempt - 1,
+          })
+          return
+        }
+        const activeBox = box.isConnected ? box : locateComposerInput(S.inputBox)
+        if (!activeBox) {
+          if (isSendAccepted(box, S, userCountBefore, responseCountBefore, last<HTMLElement>(S.lastResponse))) {
+            emitDiagnostic(diagnostics, {
+              component: 'platform-adapter', operation: 'send-ack', stage: 'accepted', eventStatus: 'succeeded',
+              retryNumber: attempt, retryCount: attempt,
+            })
+            return
+          }
+          break
+        }
+        dispatchEnterKey(activeBox)
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'send-click', stage: 'clicked', eventStatus: 'succeeded', retryNumber: attempt,
         })
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'send-ack', stage: 'waiting', eventStatus: 'observed', retryNumber: attempt,
         })
-        if (await waitForSendAccepted(() => isSendAccepted(box, S))) {
+        if (await waitForSendAccepted(
+          () => isSendAccepted(box, S, userCountBefore, responseCountBefore, last<HTMLElement>(S.lastResponse)),
+          1200,
+        )) {
           emitDiagnostic(diagnostics, {
             component: 'platform-adapter', operation: 'send-ack', stage: 'accepted', eventStatus: 'succeeded',
             retryNumber: attempt, retryCount: attempt,
@@ -252,14 +397,14 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
 
     getLastResponse() {
       const responseEl = last<HTMLElement>(S.lastResponse)
-      return Promise.resolve(responseEl ? elementToMarkdownText(cloneWithoutThinking(responseEl)) : '')
+      return Promise.resolve(responseEl ? extractGeminiResponseText(responseEl) : '')
     },
 
     getConversationState(): Promise<ConversationState> {
       const responseEl = last<HTMLElement>(S.lastResponse)
-      const lastText = responseEl ? elementToMarkdownText(cloneWithoutThinking(responseEl)) : ''
+      const lastText = responseEl ? extractGeminiResponseText(responseEl) : ''
       const assistantCount = document.querySelectorAll('model-response').length
-      if (hasStopGeneratingButton(S, { requireVisible: false, textFallback: false })) return Promise.resolve({ status: 'streaming', lastResponse: lastText, stopButtonDetected: true, assistantCount })
+      if (isGeminiGenerating(responseEl, S)) return Promise.resolve({ status: 'streaming', lastResponse: lastText, stopButtonDetected: true, assistantCount })
       if (q(S.continueButton)) return Promise.resolve({ status: 'paused', lastResponse: lastText, stopButtonDetected: false, assistantCount })
       if (!lastText) return Promise.resolve({ status: 'idle', stopButtonDetected: false, assistantCount })
       return Promise.resolve({ status: 'finished', lastResponse: lastText, stopButtonDetected: false, assistantCount })

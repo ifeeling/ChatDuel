@@ -135,6 +135,7 @@ import {
   createPromptOptimizationCoordinator,
   PROMPT_OPTIMIZATION_QUOTA_STORAGE_KEY,
 } from './prompt-optimization-coordinator'
+import { resizeComposerTextarea } from './composer-resize'
 
 // ---------- 版本检查 ----------
 const GITHUB_RELEASES_URL = `https://github.com/${REPO}/releases`
@@ -541,11 +542,23 @@ function updateComposerToolbarVisibility() {
   composerToolbar.classList.toggle('has-content', !imagePreview.hidden)
 }
 
-function setStatus(p: AIPlatform, state: 'ok' | 'err' | 'warn', text: string) {
+function setStatus(p: AIPlatform, state: 'ok' | 'err' | 'warn', text: string, retryable = false) {
   const dot = statusDot(p)
   dot.classList.remove('ok', 'err', 'warn')
   if (state !== ('idle' as never)) dot.classList.add(state)
   statusText(p).textContent = text
+  const item = platformStatusItem(p)
+  if (item) {
+    if (retryable) {
+      item.dataset.retryable = 'true'
+      item.style.cursor = 'pointer'
+      item.title = t(userSettings.language, 'healthCheck.action.reload')
+    } else {
+      delete item.dataset.retryable
+      item.style.cursor = ''
+      item.title = ''
+    }
+  }
 }
 
 function sendButtonTitle(kind: ReturnType<typeof getSendButtonState>['kind']): string {
@@ -892,6 +905,17 @@ const platformCommunication = createPlatformCommunication({
       timeoutMs,
     })
   },
+  onBridgeReady: (platform) => {
+    if (!getPlatformCapabilities(platform).supportsEmbed) return
+    const item = platformStatusItem(platform)
+    const currentText = statusText(platform).textContent
+    const isRecoverableStatus = item?.dataset.retryable === 'true'
+      || currentText === t(userSettings.language, 'panel.status.timeout')
+      || currentText === t(userSettings.language, 'panel.status.checking')
+    if (isRecoverableStatus && getPlatformCapabilities(platform).supportsText) {
+      setStatus(platform, 'ok', t(userSettings.language, 'panel.status.opened'))
+    }
+  },
 })
 
 // 提问发送 / 总结 / 总结重试共用的回答收集基础装配注入参数（装配本体在问题发送协调器模块）。
@@ -933,7 +957,10 @@ const questionSendCoordinator = createQuestionSendCoordinator({
   saveConversationEntry: upsertConversation,
   enqueueFromComposer: (draft) => {
     const result = enqueuePendingQuestionFromComposer(pendingQuestionQueue, inputEl, draft)
-    if (result.ok) clearAttachment()
+    if (result.ok) {
+      clearAttachment()
+      resizeComposerInput()
+    }
     return result
   },
   onPanelStatus: (update) => {
@@ -949,6 +976,7 @@ const questionSendCoordinator = createQuestionSendCoordinator({
   onComposerConsumed: () => {
     inputEl.value = ''
     clearAttachment()
+    resizeComposerInput()
   },
   onQueueChanged: () => renderQueue(),
   onHistoryUnsaved: ({ taskId, session }) => {
@@ -1481,17 +1509,8 @@ function syncComposerTextboxSlotHeight() {
   inputEl.style.height = previousHeight
 }
 
-const COMPOSER_INPUT_MAX_HEIGHT = 200
-// 跟 #input 的单行 min-height(28px)对应,超过这个高度才算"多行"。
-const COMPOSER_INPUT_SINGLE_LINE_HEIGHT = 28
 function resizeComposerInput() {
-  if (composer.classList.contains('expanded')) return
-  inputEl.style.height = 'auto'
-  const height = Math.min(inputEl.scrollHeight, COMPOSER_INPUT_MAX_HEIGHT)
-  inputEl.style.height = `${height}px`
-  // #composer-textbox-slot 占位高度固定不变(见 CSS),真正长高的 #composer-textbox
-  // 是绝对定位浮层,从槽位底部往上盖在 AI 面板上层——两边的工具栏和面板高度都不受影响。
-  composerTextboxSlot.classList.toggle('grown', height > COMPOSER_INPUT_SINGLE_LINE_HEIGHT + 4)
+  resizeComposerTextarea(inputEl, composerTextboxSlot, composer.classList.contains('expanded'))
 }
 
 async function initializeSettings() {
@@ -1645,58 +1664,66 @@ async function bootstrap() {
   await refreshAllStatuses()
 }
 
-async function refreshAllStatuses(): Promise<{ ok: number; total: number }> {
-  let ok = 0
-  let total = 0
-  for (const p of activePlatforms()) {
-    total++
-    if (!getPlatformCapabilities(p).supportsEmbed) {
-      platformCommunication.markNotReady(p)
-      setStatus(p, 'warn', t(userSettings.language, 'panel.status.pending'))
-      const iframe = panelIframe(p)
-      iframe.src = 'about:blank'
-      continue
-    }
-    setStatus(p, 'warn', t(userSettings.language, 'panel.status.checking'))
+async function refreshSinglePlatformStatus(p: AIPlatform): Promise<boolean> {
+  if (!getPlatformCapabilities(p).supportsEmbed) {
+    platformCommunication.markNotReady(p)
+    setStatus(p, 'warn', t(userSettings.language, 'panel.status.pending'))
     const iframe = panelIframe(p)
-    if (iframe.src === 'about:blank' || !iframe.src) {
-      iframe.src = platformUrl(p)
-    }
-    let prepared = false
-    try {
-      prepared = await platformCommunication.prepare(p)
-    } catch (e) {
-      console.error(`[AIChatRoom chat] failed to recover ${p} iframe`, e)
-    }
-    if (prepared) {
-      const capabilities = getPlatformCapabilities(p)
-      if (capabilities.supportsText) {
-        setStatus(p, 'ok', t(userSettings.language, 'panel.status.opened'))
-        ok++
-      } else {
-        const state = await platformCommunication.readConversationState(p, 1000)
-        if (state.status === 'error') {
-          setStatus(p, 'warn', state.errorMessage ?? t(userSettings.language, 'panel.status.needCheck'))
-        } else {
-          setStatus(p, 'ok', t(userSettings.language, 'panel.status.opened'))
-          ok++
-        }
-      }
-    } else {
-      if (platformCommunication.routeFor(p) === 'official-tab') {
-        const state = await platformCommunication.readConversationState(p, 1200)
-        if (state.status === 'error') {
-          setStatus(p, 'warn', state.errorMessage ?? t(userSettings.language, 'panel.status.needCheck'))
-        } else {
-          setStatus(p, 'ok', t(userSettings.language, 'panel.status.opened'))
-          ok++
-        }
-      } else {
-        setStatus(p, 'err', t(userSettings.language, 'panel.status.timeout'))
-      }
-    }
+    iframe.src = 'about:blank'
+    return false
   }
-  return { ok, total }
+  setStatus(p, 'warn', t(userSettings.language, 'panel.status.checking'))
+  const iframe = panelIframe(p)
+  if (iframe.src === 'about:blank' || !iframe.src) {
+    iframe.src = platformUrl(p)
+  }
+  let prepared = false
+  try {
+    prepared = await platformCommunication.prepare(p)
+  } catch (e) {
+    console.error(`[AIChatRoom chat] failed to recover ${p} iframe`, e)
+  }
+  if (prepared) {
+    const capabilities = getPlatformCapabilities(p)
+    if (capabilities.supportsText) {
+      setStatus(p, 'ok', t(userSettings.language, 'panel.status.opened'))
+      return true
+    }
+    const state = await platformCommunication.readConversationState(p, 1000)
+    if (state.status === 'error') {
+      setStatus(p, 'warn', state.errorMessage ?? t(userSettings.language, 'panel.status.needCheck'))
+      return false
+    }
+    setStatus(p, 'ok', t(userSettings.language, 'panel.status.opened'))
+    return true
+  }
+  if (platformCommunication.routeFor(p) === 'official-tab') {
+    const state = await platformCommunication.readConversationState(p, 1200)
+    if (state.status === 'error') {
+      setStatus(p, 'warn', state.errorMessage ?? t(userSettings.language, 'panel.status.needCheck'))
+      return false
+    }
+    setStatus(p, 'ok', t(userSettings.language, 'panel.status.opened'))
+    return true
+  }
+  setStatus(p, 'err', t(userSettings.language, 'panel.status.timeout'), true)
+  return false
+}
+
+async function reconnectSinglePlatform(p: AIPlatform): Promise<void> {
+  if (!getPlatformCapabilities(p).supportsEmbed) return
+  setStatus(p, 'warn', t(userSettings.language, 'panel.status.checking'))
+  platformCommunication.reloadFrame(p)
+  await refreshSinglePlatformStatus(p)
+}
+
+async function refreshAllStatuses(): Promise<{ ok: number; total: number }> {
+  const platforms = activePlatforms()
+  const results = await Promise.all(platforms.map((p) => refreshSinglePlatformStatus(p)))
+  return {
+    ok: results.filter(Boolean).length,
+    total: platforms.length,
+  }
 }
 
 let reconnectingAllStatuses = false
@@ -2019,6 +2046,7 @@ function selectAtCandidate(platform: AIPlatform) {
     inputEl.value = before + after
     const caret = atPopupAnchor.start
     inputEl.setSelectionRange(caret, caret)
+    resizeComposerInput()
   }
   closeAtPopup()
   inputEl.focus()
@@ -3894,6 +3922,13 @@ function bindEvents() {
   fileInput.addEventListener('change', onFileInputChange)
 
   btnRefresh.addEventListener('click', () => void runReconnectAllStatuses())
+  document.querySelectorAll<HTMLElement>('.status-item[data-platform]').forEach((item) => {
+    item.addEventListener('click', () => {
+      if (item.dataset.retryable !== 'true') return
+      const platform = item.dataset.platform as AIPlatform | undefined
+      if (platform) void reconnectSinglePlatform(platform)
+    })
+  })
 }
 
 // ---------- 启动 ----------
