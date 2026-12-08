@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:release": "tsc --noEmit && CHATDUEL_RELEASE_BUILD=1 vite build",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

@@ -121,6 +121,7 @@ import {
   type PlatformHealthCheckResult,
 } from './platform-health-check'
 import { showExtensionUpdateNotice } from './update-notice-dialog'
+import { formatDisplayVersion } from '../lib/build-version'
 import { fetchLatestRelease, REPO, type VersionCheckResult } from '../lib/version-check'
 import {
   getStoredPromptOptimizationConfig,
@@ -3948,7 +3949,7 @@ window.addEventListener('DOMContentLoaded', () => {
         updatePromptOptimizationButtonState()
       })
     }
-    settingsVersion.textContent = `v${chrome.runtime.getManifest().version}`
+    settingsVersion.textContent = formatDisplayVersion(chrome.runtime.getManifest())
     setupSplitter()
     setupOpenButtons()
     setupPanelSwitchButtons()
