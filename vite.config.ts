@@ -73,6 +73,9 @@ export default defineConfig(({ mode }) => {
     test: {
       globals: true,
       environment: 'jsdom',
+      reporters: Boolean(process.stdout.isTTY) && process.env.TERM !== 'dumb' && !process.env.CI
+        ? ['default']
+        : ['basic'],
       exclude: ['tests/e2e/**', 'node_modules/**'],
     },
   }
