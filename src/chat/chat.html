@@ -318,6 +318,7 @@
     >
       <p id="update-notice-message">检测到 ChatDuel 已更新。请刷新已打开的 AI 官网标签页，以加载新版本。</p>
       <div class="update-notice-actions">
+        <button id="btn-update-notice-changelog" class="update-notice-secondary" type="button">查看本次更新</button>
         <button id="btn-update-notice-acknowledge" type="button">我知道了</button>
       </div>
     </section>
@@ -336,6 +337,7 @@
           <button class="settings-nav-item" type="button" data-settings-tab="diagnostics">诊断</button>
           <button class="settings-nav-item" type="button" data-settings-tab="health-check">平台体检</button>
           <button class="settings-nav-item" type="button" disabled>快捷键</button>
+          <button class="settings-nav-item" type="button" data-settings-tab="changelog">更新日志</button>
           <button class="settings-nav-item" type="button" data-settings-tab="help">使用帮助</button>
         </nav>
         <main class="settings-main">
@@ -486,6 +488,11 @@
             <div id="health-check-list" class="health-check-list" aria-live="polite"></div>
             <p class="settings-help" id="health-check-empty" hidden>没有正在显示的 AI 平台，请先在"显示站点"里勾选。</p>
           </div>
+          <section class="settings-panel" data-settings-panel="changelog" hidden>
+            <h3 id="settings-changelog-title" class="settings-panel-title">更新日志</h3>
+            <p id="settings-changelog-lead" class="settings-lead">这里记录已正式发布到 Chrome 应用市场的版本变更（不含仅在本地调试的中间版本），离线也可随时查看。</p>
+            <div id="settings-changelog-list" class="changelog-list"></div>
+          </section>
           <div class="settings-panel" data-settings-panel="help">
             <p class="settings-lead">常用功能说明</p>
             <div class="help-grid">
@@ -539,7 +546,7 @@
         </main>
       </div>
       <footer class="settings-footer">
-        <span id="settings-version" class="settings-version"></span>
+        <button id="settings-version" class="settings-version" type="button" title="点击查看更新日志" aria-label="点击查看更新日志"></button>
         <button id="btn-check-update" class="settings-check-update" type="button" aria-label="检查更新" title="检查更新">⟳</button>
         <span id="settings-update-result" class="settings-update-result" aria-live="polite" hidden></span>
         <span class="settings-footer-links">

@@ -121,6 +121,7 @@ import {
   type PlatformHealthCheckResult,
 } from './platform-health-check'
 import { showExtensionUpdateNotice } from './update-notice-dialog'
+import { applySettingsTabSelection, renderChangelogList } from './changelog-view'
 import { formatDisplayVersion } from '../lib/build-version'
 import { fetchLatestRelease, REPO, type VersionCheckResult } from '../lib/version-check'
 import {
@@ -184,11 +185,14 @@ const btnRefresh = $<HTMLButtonElement>('#btn-refresh')
 const toastContainer = $<HTMLDivElement>('#toast-container')
 const updateNoticeOverlay = $<HTMLDivElement>('#update-notice-overlay')
 const updateNoticeMessage = $<HTMLParagraphElement>('#update-notice-message')
+const btnUpdateNoticeChangelog = $<HTMLButtonElement>('#btn-update-notice-changelog')
 const btnUpdateNoticeAcknowledge = $<HTMLButtonElement>('#btn-update-notice-acknowledge')
 const settingsOverlay = $<HTMLDivElement>('#settings-overlay')
+const settingsMain = $<HTMLElement>('.settings-main')
+const settingsChangelogList = $<HTMLDivElement>('#settings-changelog-list')
 const btnSettingsClose = $<HTMLButtonElement>('#btn-settings-close')
 const btnSettingsSave = $<HTMLButtonElement>('#btn-settings-save')
-const settingsVersion = $<HTMLSpanElement>('#settings-version')
+const settingsVersion = $<HTMLButtonElement>('#settings-version')
 const btnCheckUpdate = $<HTMLButtonElement>('#btn-check-update')
 const settingsUpdateResult = $<HTMLSpanElement>('#settings-update-result')
 const versionCheckOverlay = $<HTMLDivElement>('#version-check-overlay')
@@ -419,7 +423,11 @@ function applyStaticUiLanguage(language: UserLanguage) {
   setElementText('[data-settings-tab="diagnostics"]', t(language, 'settings.diagnosticsTab'))
   setElementText('[data-settings-tab="health-check"]', t(language, 'settings.healthCheckTab'))
   setElementText('.settings-nav-item:disabled', t(language, 'settings.shortcutsTab'))
+  setElementText('[data-settings-tab="changelog"]', t(language, 'settings.changelogTab'))
   setElementText('[data-settings-tab="help"]', t(language, 'settings.helpTab'))
+  setElementText('#settings-changelog-title', t(language, 'changelog.title'))
+  setElementText('#settings-changelog-lead', t(language, 'changelog.lead'))
+  setElementText('#btn-update-notice-changelog', t(language, 'updateNotice.viewChangelog'))
   setElementText('[data-settings-panel="sites"] .settings-lead', t(language, 'settings.sitesLead'))
   setElementText('[data-settings-panel="prompts"] .settings-lead', t(language, 'settings.promptLead'))
   setElementText('#prompt-optimization-title', t(language, 'settings.promptOptimizationTitle'))
@@ -447,6 +455,7 @@ function applyStaticUiLanguage(language: UserLanguage) {
   setElementText('#settings-note-prefix', t(language, 'settings.notePrefix'))
   setElementText('#settings-note-body', t(language, 'settings.noteBody'))
   setElementTitle('#btn-check-update', t(language, 'versionCheck.check'))
+  setElementTitle('#settings-version', t(language, 'settings.versionChangelogHint'))
   setElementText('#settings-link-website .settings-link-text', t(language, 'settings.website'))
   setElementTitle('#settings-link-website', t(language, 'settings.website'))
   setElementText('#settings-link-github .settings-link-text', t(language, 'settings.github'))
@@ -521,7 +530,16 @@ function applyStaticUiLanguage(language: UserLanguage) {
     btn.removeAttribute('title')
   })
   panelExpandController.sync()
+  renderChangelog(language)
   renderHelpContent(language)
+}
+
+function renderChangelog(language: UserLanguage = userSettings.language) {
+  renderChangelogList(settingsChangelogList, {
+    locale: language,
+    runtimeVersion: chrome.runtime.getManifest().version,
+    currentBadgeLabel: t(language, 'changelog.currentBadge'),
+  })
 }
 
 function summaryModeLabelText(mode: SummaryMode, language: UserLanguage = userSettings.language): string {
@@ -1449,10 +1467,13 @@ function reportHealthCheckFailure(error: unknown) {
   showToast(t(userSettings.language, 'healthCheck.actionFailed'), 'err')
 }
 
-function openSettings() {
-  renderSettingsForm()
-  settingsOverlay.hidden = false
-  void loadDiagnosticSummary()
+function openSettings(initialTab?: string) {
+  if (settingsOverlay.hidden) {
+    renderSettingsForm()
+    settingsOverlay.hidden = false
+    void loadDiagnosticSummary()
+  }
+  if (initialTab) selectSettingsTab(initialTab)
 }
 
 function closeSettings() {
@@ -1462,14 +1483,14 @@ function closeSettings() {
 }
 
 function selectSettingsTab(tab: string) {
-  document.querySelectorAll<HTMLButtonElement>('.settings-nav-item[data-settings-tab]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.settingsTab === tab)
+  applySettingsTabSelection(document, tab, {
+    saveButton: btnSettingsSave,
+    settingsMain,
+    onChangelogSelected: () => renderChangelog(),
+    onDiagnosticsSelected: () => {
+      void loadDiagnosticSummary()
+    },
   })
-  document.querySelectorAll<HTMLElement>('.settings-panel[data-settings-panel]').forEach((panel) => {
-    panel.classList.toggle('active', panel.dataset.settingsPanel === tab)
-  })
-  btnSettingsSave.hidden = tab === 'help'
-  if (tab === 'diagnostics') void loadDiagnosticSummary()
 }
 
 let checkingUpdate = false
@@ -3910,7 +3931,8 @@ function bindEvents() {
   conversationOverlay.addEventListener('click', (e) => {
     if (e.target === conversationOverlay) closeConversationHistory()
   })
-  btnSettings.addEventListener('click', openSettings)
+  btnSettings.addEventListener('click', () => openSettings())
+  settingsVersion.addEventListener('click', () => openSettings('changelog'))
   btnExpandInput.addEventListener('click', toggleInputExpanded)
   btnSettingsClose.addEventListener('click', closeSettings)
   btnSettingsSave.addEventListener('click', () => void onSaveSettings())
@@ -4049,6 +4071,8 @@ window.addEventListener('DOMContentLoaded', () => {
       overlay: updateNoticeOverlay,
       message: updateNoticeMessage,
       acknowledgeButton: btnUpdateNoticeAcknowledge,
+      changelogButton: btnUpdateNoticeChangelog,
+      onViewChangelog: () => openSettings('changelog'),
       language: userSettings.language,
       storage: chrome.storage.local,
     }).catch((e) => console.warn('[ChatDuel] failed to show extension update notice', e))

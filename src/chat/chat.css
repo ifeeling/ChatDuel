@@ -1064,8 +1064,28 @@ body { overflow: hidden; }
 .update-notice-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 10px;
   margin-top: 24px;
 }
+
+.update-notice-secondary {
+  min-width: 112px;
+  height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-3);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.update-notice-secondary:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: #9bb6ff;
+}
+.update-notice-secondary:disabled { cursor: wait; opacity: 0.7; }
 
 #btn-update-notice-acknowledge {
   min-width: 108px;
@@ -1431,8 +1451,24 @@ body { overflow: hidden; }
   font-size: 12px;
 }
 .settings-version {
+  appearance: none;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.settings-version:hover,
+.settings-version:focus-visible {
+  color: #9bb6ff;
+  border-color: rgba(79, 140, 255, 0.45);
+  background: rgba(79, 140, 255, 0.12);
+  outline: none;
 }
 #btn-check-update {
   width: 24px;
@@ -1699,6 +1735,126 @@ body { overflow: hidden; }
   margin: 0;
   color: var(--muted);
   line-height: 1.7;
+}
+
+/* ---------- Changelog ---------- */
+.settings-panel-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.changelog-list {
+  display: flex;
+  flex-direction: column;
+  max-width: 780px;
+}
+.changelog-item {
+  display: grid;
+  grid-template-columns: 74px 18px 1fr;
+  gap: 0 10px;
+  padding-bottom: 16px;
+}
+.changelog-item:last-child {
+  padding-bottom: 4px;
+}
+.changelog-date {
+  text-align: right;
+  padding-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.changelog-md {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  line-height: 1.2;
+}
+.changelog-yr {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.changelog-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.changelog-node {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-top: 6px;
+  background: #3f3f46;
+  border: 2px solid var(--bg-2);
+  box-shadow: 0 0 0 1px #4b4b55;
+  flex-shrink: 0;
+  z-index: 1;
+}
+.changelog-item.is-current .changelog-node {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(79, 140, 255, 0.22);
+}
+.changelog-line {
+  flex: 1;
+  width: 1px;
+  background: var(--border);
+  margin-top: 4px;
+}
+.changelog-item:last-child .changelog-line {
+  display: none;
+}
+.changelog-card {
+  padding: 12px 15px;
+  border-radius: 7px;
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+}
+.changelog-item.is-current .changelog-card {
+  border-color: rgba(79, 140, 255, 0.45);
+  background: linear-gradient(180deg, rgba(79, 140, 255, 0.08) 0%, #1f1f23 48%);
+}
+.changelog-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+.changelog-ver {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.changelog-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(79, 140, 255, 0.2);
+  color: #9fc0ff;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.changelog-title {
+  margin: 0 0 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.changelog-bullets {
+  margin: 0;
+  padding-left: 17px;
+  color: #cfcfd6;
+  font-size: 12.2px;
+  line-height: 1.58;
+}
+.changelog-bullets li {
+  margin-bottom: 4px;
+}
+.changelog-bullets li:last-child {
+  margin-bottom: 0;
 }
 
 /* ---------- History ---------- */
@@ -2358,6 +2514,10 @@ body { overflow: hidden; }
   }
   .settings-main {
     padding: 24px 18px;
+  }
+  .changelog-item {
+    grid-template-columns: 58px 14px 1fr;
+    gap: 0 8px;
   }
   .site-list {
     grid-template-columns: 1fr;
