@@ -16,11 +16,28 @@
             <span class="status-item" data-platform="gemini">
               <span class="dot"></span><span class="status-text">检测中…</span>
             </span>
+            <span class="panel-expanded-badge">已放大</span>
           </span>
-          <button class="panel-transfer" data-platform="gemini" title="把这里的回答转发给其它 AI">转发 ➔</button>
-          <button class="panel-switch" data-platform="gemini" title="切换这个位置的 AI" type="button">切换</button>
-          <button class="panel-open" data-platform="gemini" title="在新标签页打开官方页面">↗</button>
-          <button class="panel-close" data-platform="gemini" title="关闭这个 AI 面板" type="button">×</button>
+          <button class="panel-header-btn panel-expand" data-platform="gemini" type="button" aria-pressed="false" aria-label="放大此 AI 面板">
+            <svg class="panel-icon panel-expand-icon-expand" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M849.5 208.25v202.5c0 20.25-13.5 33.75-33.75 33.75s-33.75-13.5-33.75-33.75V289.25L603.125 468.125c-6.75 6.75-13.5 10.125-23.625 10.125s-16.875-3.375-23.625-10.125a32.625 32.625 0 0 1 0-47.25l178.875-178.875H613.25c-20.25 0-33.75-13.5-33.75-33.75s13.5-33.75 33.75-33.75h202.5c3.375 0 10.125 0 13.5 3.375 6.75 3.375 13.5 10.125 16.875 16.875 3.375 3.375 3.375 10.125 3.375 13.5zM420.875 555.875L242 734.75V613.25c0-20.25-13.5-33.75-33.75-33.75s-33.75 13.5-33.75 33.75v202.5c0 3.375 0 10.125 3.375 13.5 3.375 6.75 10.125 13.5 16.875 16.875 3.375 3.375 10.125 3.375 13.5 3.375h202.5c20.25 0 33.75-13.5 33.75-33.75s-13.5-33.75-33.75-33.75H289.25l178.875-178.875a32.625 32.625 0 0 0 0-47.25 32.625 32.625 0 0 0-47.25 0z"></path>
+            </svg>
+            <svg class="panel-icon panel-expand-icon-restore" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M540.013714 463.725714c5.851429 13.897143 19.529143 23.113143 34.742857 23.186286h250.806858a37.595429 37.595429 0 0 0 0-75.190857H665.526857l249.270857-249.270857a37.595429 37.595429 0 0 0-53.174857-53.174857L612.352 358.546286V198.509714a37.595429 37.595429 0 1 0-75.190857 0v250.806857c0 4.900571 0.950857 9.801143 2.925714 14.336z m-377.490285 450.998857L411.794286 665.453714v160.036572a37.595429 37.595429 0 0 0 75.190857 0V574.683429a37.888 37.888 0 0 0-37.595429-37.595429H198.582857a37.595429 37.595429 0 1 0 0 75.190857h160.036572l-249.417143 249.417143a37.595429 37.595429 0 1 0 53.321143 53.028571z"></path>
+            </svg>
+          </button>
+          <button class="panel-header-btn panel-transfer" data-platform="gemini" type="button" aria-label="把这里的回答转发给其它 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"></path><path d="M4 20v-7a4 4 0 0 1 4-4h12"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-switch" data-platform="gemini" type="button" aria-label="切换这个位置的 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"></path><path d="M20 7H4"></path><path d="M8 21l-4-4 4-4"></path><path d="M4 17h16"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-open" data-platform="gemini" type="button" aria-label="在新标签页打开官方页面">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14L21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-close" data-platform="gemini" type="button" aria-label="关闭这个 AI 面板">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+          </button>
         </header>
         <iframe class="panel-iframe" data-platform="gemini" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
       </section>
@@ -34,11 +51,28 @@
             <span class="status-item" data-platform="chatgpt">
               <span class="dot"></span><span class="status-text">检测中…</span>
             </span>
+            <span class="panel-expanded-badge">已放大</span>
           </span>
-          <button class="panel-transfer" data-platform="chatgpt" title="把这里的回答转发给其它 AI">转发 ➔</button>
-          <button class="panel-switch" data-platform="chatgpt" title="切换这个位置的 AI" type="button">切换</button>
-          <button class="panel-open" data-platform="chatgpt" title="在新标签页打开官方页面">↗</button>
-          <button class="panel-close" data-platform="chatgpt" title="关闭这个 AI 面板" type="button">×</button>
+          <button class="panel-header-btn panel-expand" data-platform="chatgpt" type="button" aria-pressed="false" aria-label="放大此 AI 面板">
+            <svg class="panel-icon panel-expand-icon-expand" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M849.5 208.25v202.5c0 20.25-13.5 33.75-33.75 33.75s-33.75-13.5-33.75-33.75V289.25L603.125 468.125c-6.75 6.75-13.5 10.125-23.625 10.125s-16.875-3.375-23.625-10.125a32.625 32.625 0 0 1 0-47.25l178.875-178.875H613.25c-20.25 0-33.75-13.5-33.75-33.75s13.5-33.75 33.75-33.75h202.5c3.375 0 10.125 0 13.5 3.375 6.75 3.375 13.5 10.125 16.875 16.875 3.375 3.375 3.375 10.125 3.375 13.5zM420.875 555.875L242 734.75V613.25c0-20.25-13.5-33.75-33.75-33.75s-33.75 13.5-33.75 33.75v202.5c0 3.375 0 10.125 3.375 13.5 3.375 6.75 10.125 13.5 16.875 16.875 3.375 3.375 10.125 3.375 13.5 3.375h202.5c20.25 0 33.75-13.5 33.75-33.75s-13.5-33.75-33.75-33.75H289.25l178.875-178.875a32.625 32.625 0 0 0 0-47.25 32.625 32.625 0 0 0-47.25 0z"></path>
+            </svg>
+            <svg class="panel-icon panel-expand-icon-restore" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M540.013714 463.725714c5.851429 13.897143 19.529143 23.113143 34.742857 23.186286h250.806858a37.595429 37.595429 0 0 0 0-75.190857H665.526857l249.270857-249.270857a37.595429 37.595429 0 0 0-53.174857-53.174857L612.352 358.546286V198.509714a37.595429 37.595429 0 1 0-75.190857 0v250.806857c0 4.900571 0.950857 9.801143 2.925714 14.336z m-377.490285 450.998857L411.794286 665.453714v160.036572a37.595429 37.595429 0 0 0 75.190857 0V574.683429a37.888 37.888 0 0 0-37.595429-37.595429H198.582857a37.595429 37.595429 0 1 0 0 75.190857h160.036572l-249.417143 249.417143a37.595429 37.595429 0 1 0 53.321143 53.028571z"></path>
+            </svg>
+          </button>
+          <button class="panel-header-btn panel-transfer" data-platform="chatgpt" type="button" aria-label="把这里的回答转发给其它 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"></path><path d="M4 20v-7a4 4 0 0 1 4-4h12"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-switch" data-platform="chatgpt" type="button" aria-label="切换这个位置的 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"></path><path d="M20 7H4"></path><path d="M8 21l-4-4 4-4"></path><path d="M4 17h16"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-open" data-platform="chatgpt" type="button" aria-label="在新标签页打开官方页面">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14L21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-close" data-platform="chatgpt" type="button" aria-label="关闭这个 AI 面板">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+          </button>
         </header>
         <iframe class="panel-iframe" data-platform="chatgpt" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
       </section>
@@ -52,11 +86,28 @@
             <span class="status-item" data-platform="doubao">
               <span class="dot"></span><span class="status-text">待接入</span>
             </span>
+            <span class="panel-expanded-badge">已放大</span>
           </span>
-          <button class="panel-transfer" data-platform="doubao" title="把这里的回答转发给其它 AI">转发 ➔</button>
-          <button class="panel-switch" data-platform="doubao" title="切换这个位置的 AI" type="button">切换</button>
-          <button class="panel-open" data-platform="doubao" title="在新标签页打开官方页面">↗</button>
-          <button class="panel-close" data-platform="doubao" title="关闭这个 AI 面板" type="button">×</button>
+          <button class="panel-header-btn panel-expand" data-platform="doubao" type="button" aria-pressed="false" aria-label="放大此 AI 面板">
+            <svg class="panel-icon panel-expand-icon-expand" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M849.5 208.25v202.5c0 20.25-13.5 33.75-33.75 33.75s-33.75-13.5-33.75-33.75V289.25L603.125 468.125c-6.75 6.75-13.5 10.125-23.625 10.125s-16.875-3.375-23.625-10.125a32.625 32.625 0 0 1 0-47.25l178.875-178.875H613.25c-20.25 0-33.75-13.5-33.75-33.75s13.5-33.75 33.75-33.75h202.5c3.375 0 10.125 0 13.5 3.375 6.75 3.375 13.5 10.125 16.875 16.875 3.375 3.375 3.375 10.125 3.375 13.5zM420.875 555.875L242 734.75V613.25c0-20.25-13.5-33.75-33.75-33.75s-33.75 13.5-33.75 33.75v202.5c0 3.375 0 10.125 3.375 13.5 3.375 6.75 10.125 13.5 16.875 16.875 3.375 3.375 10.125 3.375 13.5 3.375h202.5c20.25 0 33.75-13.5 33.75-33.75s-13.5-33.75-33.75-33.75H289.25l178.875-178.875a32.625 32.625 0 0 0 0-47.25 32.625 32.625 0 0 0-47.25 0z"></path>
+            </svg>
+            <svg class="panel-icon panel-expand-icon-restore" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M540.013714 463.725714c5.851429 13.897143 19.529143 23.113143 34.742857 23.186286h250.806858a37.595429 37.595429 0 0 0 0-75.190857H665.526857l249.270857-249.270857a37.595429 37.595429 0 0 0-53.174857-53.174857L612.352 358.546286V198.509714a37.595429 37.595429 0 1 0-75.190857 0v250.806857c0 4.900571 0.950857 9.801143 2.925714 14.336z m-377.490285 450.998857L411.794286 665.453714v160.036572a37.595429 37.595429 0 0 0 75.190857 0V574.683429a37.888 37.888 0 0 0-37.595429-37.595429H198.582857a37.595429 37.595429 0 1 0 0 75.190857h160.036572l-249.417143 249.417143a37.595429 37.595429 0 1 0 53.321143 53.028571z"></path>
+            </svg>
+          </button>
+          <button class="panel-header-btn panel-transfer" data-platform="doubao" type="button" aria-label="把这里的回答转发给其它 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"></path><path d="M4 20v-7a4 4 0 0 1 4-4h12"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-switch" data-platform="doubao" type="button" aria-label="切换这个位置的 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"></path><path d="M20 7H4"></path><path d="M8 21l-4-4 4-4"></path><path d="M4 17h16"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-open" data-platform="doubao" type="button" aria-label="在新标签页打开官方页面">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14L21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-close" data-platform="doubao" type="button" aria-label="关闭这个 AI 面板">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+          </button>
         </header>
         <iframe class="panel-iframe" data-platform="doubao" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
       </section>
@@ -70,11 +121,28 @@
             <span class="status-item" data-platform="deepseek">
               <span class="dot"></span><span class="status-text">待接入</span>
             </span>
+            <span class="panel-expanded-badge">已放大</span>
           </span>
-          <button class="panel-transfer" data-platform="deepseek" title="把这里的回答转发给其它 AI">转发 ➔</button>
-          <button class="panel-switch" data-platform="deepseek" title="切换这个位置的 AI" type="button">切换</button>
-          <button class="panel-open" data-platform="deepseek" title="在新标签页打开官方页面">↗</button>
-          <button class="panel-close" data-platform="deepseek" title="关闭这个 AI 面板" type="button">×</button>
+          <button class="panel-header-btn panel-expand" data-platform="deepseek" type="button" aria-pressed="false" aria-label="放大此 AI 面板">
+            <svg class="panel-icon panel-expand-icon-expand" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M849.5 208.25v202.5c0 20.25-13.5 33.75-33.75 33.75s-33.75-13.5-33.75-33.75V289.25L603.125 468.125c-6.75 6.75-13.5 10.125-23.625 10.125s-16.875-3.375-23.625-10.125a32.625 32.625 0 0 1 0-47.25l178.875-178.875H613.25c-20.25 0-33.75-13.5-33.75-33.75s13.5-33.75 33.75-33.75h202.5c3.375 0 10.125 0 13.5 3.375 6.75 3.375 13.5 10.125 16.875 16.875 3.375 3.375 3.375 10.125 3.375 13.5zM420.875 555.875L242 734.75V613.25c0-20.25-13.5-33.75-33.75-33.75s-33.75 13.5-33.75 33.75v202.5c0 3.375 0 10.125 3.375 13.5 3.375 6.75 10.125 13.5 16.875 16.875 3.375 3.375 10.125 3.375 13.5 3.375h202.5c20.25 0 33.75-13.5 33.75-33.75s-13.5-33.75-33.75-33.75H289.25l178.875-178.875a32.625 32.625 0 0 0 0-47.25 32.625 32.625 0 0 0-47.25 0z"></path>
+            </svg>
+            <svg class="panel-icon panel-expand-icon-restore" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M540.013714 463.725714c5.851429 13.897143 19.529143 23.113143 34.742857 23.186286h250.806858a37.595429 37.595429 0 0 0 0-75.190857H665.526857l249.270857-249.270857a37.595429 37.595429 0 0 0-53.174857-53.174857L612.352 358.546286V198.509714a37.595429 37.595429 0 1 0-75.190857 0v250.806857c0 4.900571 0.950857 9.801143 2.925714 14.336z m-377.490285 450.998857L411.794286 665.453714v160.036572a37.595429 37.595429 0 0 0 75.190857 0V574.683429a37.888 37.888 0 0 0-37.595429-37.595429H198.582857a37.595429 37.595429 0 1 0 0 75.190857h160.036572l-249.417143 249.417143a37.595429 37.595429 0 1 0 53.321143 53.028571z"></path>
+            </svg>
+          </button>
+          <button class="panel-header-btn panel-transfer" data-platform="deepseek" type="button" aria-label="把这里的回答转发给其它 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"></path><path d="M4 20v-7a4 4 0 0 1 4-4h12"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-switch" data-platform="deepseek" type="button" aria-label="切换这个位置的 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"></path><path d="M20 7H4"></path><path d="M8 21l-4-4 4-4"></path><path d="M4 17h16"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-open" data-platform="deepseek" type="button" aria-label="在新标签页打开官方页面">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14L21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-close" data-platform="deepseek" type="button" aria-label="关闭这个 AI 面板">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+          </button>
         </header>
         <iframe class="panel-iframe" data-platform="deepseek" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
       </section>
@@ -88,11 +156,28 @@
             <span class="status-item" data-platform="claude">
               <span class="dot"></span><span class="status-text">待接入</span>
             </span>
+            <span class="panel-expanded-badge">已放大</span>
           </span>
-          <button class="panel-transfer" data-platform="claude" title="把这里的回答转发给其它 AI">转发 ➔</button>
-          <button class="panel-switch" data-platform="claude" title="切换这个位置的 AI" type="button">切换</button>
-          <button class="panel-open" data-platform="claude" title="在新标签页打开官方页面">↗</button>
-          <button class="panel-close" data-platform="claude" title="关闭这个 AI 面板" type="button">×</button>
+          <button class="panel-header-btn panel-expand" data-platform="claude" type="button" aria-pressed="false" aria-label="放大此 AI 面板">
+            <svg class="panel-icon panel-expand-icon-expand" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M849.5 208.25v202.5c0 20.25-13.5 33.75-33.75 33.75s-33.75-13.5-33.75-33.75V289.25L603.125 468.125c-6.75 6.75-13.5 10.125-23.625 10.125s-16.875-3.375-23.625-10.125a32.625 32.625 0 0 1 0-47.25l178.875-178.875H613.25c-20.25 0-33.75-13.5-33.75-33.75s13.5-33.75 33.75-33.75h202.5c3.375 0 10.125 0 13.5 3.375 6.75 3.375 13.5 10.125 16.875 16.875 3.375 3.375 3.375 10.125 3.375 13.5zM420.875 555.875L242 734.75V613.25c0-20.25-13.5-33.75-33.75-33.75s-33.75 13.5-33.75 33.75v202.5c0 3.375 0 10.125 3.375 13.5 3.375 6.75 10.125 13.5 16.875 16.875 3.375 3.375 10.125 3.375 13.5 3.375h202.5c20.25 0 33.75-13.5 33.75-33.75s-13.5-33.75-33.75-33.75H289.25l178.875-178.875a32.625 32.625 0 0 0 0-47.25 32.625 32.625 0 0 0-47.25 0z"></path>
+            </svg>
+            <svg class="panel-icon panel-expand-icon-restore" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
+              <path d="M540.013714 463.725714c5.851429 13.897143 19.529143 23.113143 34.742857 23.186286h250.806858a37.595429 37.595429 0 0 0 0-75.190857H665.526857l249.270857-249.270857a37.595429 37.595429 0 0 0-53.174857-53.174857L612.352 358.546286V198.509714a37.595429 37.595429 0 1 0-75.190857 0v250.806857c0 4.900571 0.950857 9.801143 2.925714 14.336z m-377.490285 450.998857L411.794286 665.453714v160.036572a37.595429 37.595429 0 0 0 75.190857 0V574.683429a37.888 37.888 0 0 0-37.595429-37.595429H198.582857a37.595429 37.595429 0 1 0 0 75.190857h160.036572l-249.417143 249.417143a37.595429 37.595429 0 1 0 53.321143 53.028571z"></path>
+            </svg>
+          </button>
+          <button class="panel-header-btn panel-transfer" data-platform="claude" type="button" aria-label="把这里的回答转发给其它 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"></path><path d="M4 20v-7a4 4 0 0 1 4-4h12"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-switch" data-platform="claude" type="button" aria-label="切换这个位置的 AI">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"></path><path d="M20 7H4"></path><path d="M8 21l-4-4 4-4"></path><path d="M4 17h16"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-open" data-platform="claude" type="button" aria-label="在新标签页打开官方页面">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14L21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+          </button>
+          <button class="panel-header-btn panel-close" data-platform="claude" type="button" aria-label="关闭这个 AI 面板">
+            <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+          </button>
         </header>
         <iframe class="panel-iframe" data-platform="claude" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
       </section>
@@ -121,6 +206,13 @@
           <span class="attachment-warning" id="attachment-warning" hidden></span>
           <button id="btn-image-remove" title="移除图片" type="button">×</button>
         </span>
+      </div>
+      <div class="panel-expand-banner" id="panel-expand-banner" hidden>
+        <div class="panel-expand-banner-text">
+          <span class="panel-expand-banner-dot" aria-hidden="true"></span>
+          <span id="panel-expand-banner-copy"></span>
+        </div>
+        <button id="btn-panel-expand-restore" class="panel-expand-banner-restore" type="button">还原多栏</button>
       </div>
       <div class="composer-input">
         <div class="composer-left-toolbar">

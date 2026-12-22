@@ -137,6 +137,7 @@ import {
   PROMPT_OPTIMIZATION_QUOTA_STORAGE_KEY,
 } from './prompt-optimization-coordinator'
 import { resizeComposerTextarea } from './composer-resize'
+import { createPanelExpandController } from './panel-expand'
 
 // ---------- 版本检查 ----------
 const GITHUB_RELEASES_URL = `https://github.com/${REPO}/releases`
@@ -157,6 +158,9 @@ const sendButtonLabel = $<HTMLSpanElement>('#send-button-label')
 const pendingQuestionQueueEl = $<HTMLElement>('#pending-question-queue')
 const btnStopWaiting = $<HTMLButtonElement>('#btn-stop-waiting')
 const panelsContainer = $<HTMLElement>('.panels')
+const panelExpandBanner = $<HTMLDivElement>('#panel-expand-banner')
+const panelExpandBannerCopy = $<HTMLSpanElement>('#panel-expand-banner-copy')
+const btnPanelExpandRestore = $<HTMLButtonElement>('#btn-panel-expand-restore')
 const composer = $<HTMLElement>('.composer')
 const composerTextbox = $<HTMLDivElement>('#composer-textbox')
 const composerTextboxSlot = $<HTMLDivElement>('#composer-textbox-slot')
@@ -346,6 +350,22 @@ async function prepareAttachmentForUi(file: File): Promise<AttachmentPreparation
   }
 }
 
+const panelExpandController = createPanelExpandController({
+  panelsContainer,
+  bannerEl: panelExpandBanner,
+  bannerCopyEl: panelExpandBannerCopy,
+  bannerRestoreBtn: btnPanelExpandRestore,
+  getActivePlatforms: activePlatforms,
+  getPlatformLabel: (platform) => getPlatformMeta(platform)?.label ?? platform,
+  getText: () => ({
+    expandTitle: t(userSettings.language, 'panel.expandTitle'),
+    restoreTitle: t(userSettings.language, 'panel.restoreTitle'),
+    expandedBadge: t(userSettings.language, 'panel.expandedBadge'),
+    bannerCopy: (label, count) => uiText('panel.expandBanner', { label, count }),
+    bannerRestore: t(userSettings.language, 'panel.expandRestore'),
+  }),
+})
+
 function setElementText(selector: string, text: string) {
   const el = document.querySelector<HTMLElement>(selector)
   if (el) el.textContent = text
@@ -485,19 +505,22 @@ function applyStaticUiLanguage(language: UserLanguage) {
   syncPromptKindOptions()
   renderPromptTemplateEditor()
   document.querySelectorAll<HTMLButtonElement>('.panel-transfer').forEach((btn) => {
-    btn.textContent = t(language, 'panel.transfer')
-    btn.title = t(language, 'panel.transferTitle')
+    btn.setAttribute('aria-label', t(language, 'panel.transferTitle'))
+    btn.removeAttribute('title')
   })
   document.querySelectorAll<HTMLButtonElement>('.panel-switch').forEach((btn) => {
-    btn.textContent = t(language, 'panel.switch')
-    btn.title = t(language, 'panel.switchTitle')
+    btn.setAttribute('aria-label', t(language, 'panel.switchTitle'))
+    btn.removeAttribute('title')
   })
   document.querySelectorAll<HTMLButtonElement>('.panel-open').forEach((btn) => {
-    btn.title = t(language, 'panel.openTitle')
+    btn.setAttribute('aria-label', t(language, 'panel.openTitle'))
+    btn.removeAttribute('title')
   })
   document.querySelectorAll<HTMLButtonElement>('.panel-close').forEach((btn) => {
-    btn.title = t(language, 'panel.closeTitle')
+    btn.setAttribute('aria-label', t(language, 'panel.closeTitle'))
+    btn.removeAttribute('title')
   })
+  panelExpandController.sync()
   renderHelpContent(language)
 }
 
@@ -1042,7 +1065,10 @@ function applyPanelOrder(order: AIPlatform[]) {
   }
 }
 
-function applyUserSettings(settings: UserSettings) {
+function applyUserSettings(
+  settings: UserSettings,
+  options?: { keepExpandedTarget?: { from: AIPlatform; to: AIPlatform } },
+) {
   userSettings = settings
   applyStaticUiLanguage(settings.language)
   applyPanelOrder(settings.platformOrder)
@@ -1062,6 +1088,11 @@ function applyUserSettings(settings: UserSettings) {
   }
 
   syncSplitters()
+  if (options?.keepExpandedTarget) {
+    panelExpandController.sync({ followReplacement: options.keepExpandedTarget })
+  } else {
+    panelExpandController.restore()
+  }
   btnAddPanel.hidden = false
   btnNativeComposer.setAttribute('aria-pressed', settings.nativeComposerVisible ? 'true' : 'false')
   const canTransfer = platformsWithCapability('supportsLastResponse').length >= 1 && platformsWithCapability('supportsText').length >= 2
@@ -2074,6 +2105,7 @@ function onAtKeydown(e: KeyboardEvent) {
   if (atPopupOpen) {
     if (e.key === 'Escape') {
       e.preventDefault()
+      e.stopPropagation()
       closeAtPopup()
       return
     }
@@ -2321,7 +2353,7 @@ async function executeTransfer(sourceKey: AIPlatform, targetKey: AIPlatform, sel
   if (srcBtn) {
     srcBtn.classList.add('busy')
     srcBtn.disabled = true
-    srcBtn.textContent = uiText('transfer.sending')
+    srcBtn.setAttribute('aria-label', uiText('transfer.sending'))
   }
   if (tgtBtn) tgtBtn.disabled = true
 
@@ -2388,7 +2420,7 @@ async function executeTransfer(sourceKey: AIPlatform, targetKey: AIPlatform, sel
     if (srcBtn) {
       srcBtn.classList.remove('busy')
       srcBtn.disabled = !getPlatformCapabilities(sourceKey).supportsLastResponse
-      srcBtn.textContent = t(userSettings.language, 'panel.transfer')
+      srcBtn.setAttribute('aria-label', t(userSettings.language, 'panel.transferTitle'))
     }
     if (tgtBtn) tgtBtn.disabled = !getPlatformCapabilities(targetKey).supportsLastResponse
     closeAtPopup()
@@ -3644,10 +3676,15 @@ function openPanelAddMenu(anchor: HTMLElement) {
   panelSwitchMenu.hidden = false
 }
 
-async function savePanelSettings(next: UserSettings, successMessage: string, errorMessage: string) {
+async function savePanelSettings(
+  next: UserSettings,
+  successMessage: string,
+  errorMessage: string,
+  applyOptions?: { keepExpandedTarget?: { from: AIPlatform; to: AIPlatform } },
+) {
   try {
     const saved = await saveUserSettings(next)
-    applyUserSettings(saved)
+    applyUserSettings(saved, applyOptions)
     await refreshAllStatuses()
     showToast(successMessage, 'success', 1600)
   } catch (e) {
@@ -3677,7 +3714,12 @@ async function onSwitchPanel(source: AIPlatform, target: AIPlatform) {
     promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
   }
 
-  await savePanelSettings(next, t(userSettings.language, 'panelMenu.updated'), t(userSettings.language, 'panelMenu.switchFailed'))
+  await savePanelSettings(
+    next,
+    t(userSettings.language, 'panelMenu.updated'),
+    t(userSettings.language, 'panelMenu.switchFailed'),
+    { keepExpandedTarget: { from: source, to: target } },
+  )
 }
 
 async function onAddPanel(platform: AIPlatform) {
@@ -3735,6 +3777,21 @@ function setupPanelSwitchButtons() {
       }
       openPanelSwitchMenu(source, btn)
     })
+  })
+}
+
+function setupPanelExpandButtons() {
+  document.querySelectorAll<HTMLButtonElement>('.panel-expand').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const platform = btn.dataset.platform as AIPlatform | undefined
+      if (!platform) return
+      closePanelSwitchMenu()
+      panelExpandController.toggle(platform)
+    })
+  })
+  btnPanelExpandRestore.addEventListener('click', () => {
+    panelExpandController.restore()
   })
 }
 
@@ -3907,14 +3964,45 @@ function bindEvents() {
     if (e.target === settingsOverlay) closeSettings()
   })
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !panelSwitchMenu.hidden) closePanelSwitchMenu()
-    if (e.key === 'Escape' && !summaryOverlay.hidden) closeSummaryDialog()
-    if (e.key === 'Escape' && !transferOverlay.hidden) closeTransferDialog()
-    if (e.key === 'Escape' && !historyOverlay.hidden) closeHistory()
-    if (e.key === 'Escape' && !conversationOverlay.hidden) closeConversationHistory()
-    if (e.key === 'Escape' && !settingsOverlay.hidden) closeSettings()
-    if (e.key === 'Escape' && !versionCheckOverlay.hidden) closeVersionCheckDialog()
-    if (e.key === 'Escape' && promptOptimizationCoordinator.getState().phase.kind === 'previewing') revertPromptOptimization()
+    if (e.key !== 'Escape') return
+    if (atPopupOpen) {
+      closeAtPopup()
+      return
+    }
+    if (!panelSwitchMenu.hidden) {
+      closePanelSwitchMenu()
+      return
+    }
+    if (!versionCheckOverlay.hidden) {
+      closeVersionCheckDialog()
+      return
+    }
+    if (!settingsOverlay.hidden) {
+      closeSettings()
+      return
+    }
+    if (!summaryOverlay.hidden) {
+      closeSummaryDialog()
+      return
+    }
+    if (!transferOverlay.hidden) {
+      closeTransferDialog()
+      return
+    }
+    if (!historyOverlay.hidden) {
+      closeHistory()
+      return
+    }
+    if (!conversationOverlay.hidden) {
+      closeConversationHistory()
+      return
+    }
+    if (promptOptimizationCoordinator.getState().phase.kind === 'previewing') {
+      revertPromptOptimization()
+      return
+    }
+    if (!updateNoticeOverlay.hidden) return
+    if (panelExpandController.handleEscape(false)) e.preventDefault()
   })
 
   // 图片按钮 + 移除按钮
@@ -3952,6 +4040,7 @@ window.addEventListener('DOMContentLoaded', () => {
     settingsVersion.textContent = formatDisplayVersion(chrome.runtime.getManifest())
     setupSplitter()
     setupOpenButtons()
+    setupPanelExpandButtons()
     setupPanelSwitchButtons()
     setupPanelCloseButtons()
     setupTransferButtons()
