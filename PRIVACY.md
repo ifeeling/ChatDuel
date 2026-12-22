@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: August 20, 2026
+Last updated: December 22, 2026
 
 ChatDuel is a local-first browser extension. Protecting your privacy is the core design goal, not an afterthought.
 
@@ -26,6 +26,10 @@ Next to the shared input box (the one question box that broadcasts to multiple p
 - The suggestion is shown to you as an editable preview. You can edit it, discard it and keep your original wording, or confirm it — nothing replaces your draft until you explicitly confirm.
 - Prompt optimization never sends your conversation history, other platforms' answers, attachments, drafts you have not submitted for optimization, or any account information.
 - This feature is on by default and can be turned off entirely in **Settings → Prompts**; once off, no text is ever sent for this purpose.
+
+## Supported official AI domains
+
+ChatDuel runs bundled content scripts only on a fixed allowlist of supported official AI websites: `chatgpt.com`, `gemini.google.com`, `doubao.com` / `www.doubao.com`, `chat.deepseek.com`, `claude.ai`, and Claude embedded subdomains (`https://*.claude.ai/*`, used locally to hide Claude's native input area when the Native UI toggle is enabled). These scripts run entirely inside your browser and never upload your chat content to ChatDuel servers.
 
 ## What we do NOT do
 

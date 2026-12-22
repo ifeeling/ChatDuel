@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0 (2026-12-22)
+
+- Added a Native UI toggle to hide official AI web input areas (using clipping instead of `display: none` so stop-generating signals stay reliable), plus a ChatGPT main-world composer helper and `https://*.claude.ai/*` coverage for Claude embedded subdomains.
+- Added one-click expand and restore for individual AI panels and unified panel top-bar action icons.
+- Added an in-app Changelog view in Settings with direct entry points from Settings, the version badge, and the post-update notice dialog.
+- Fixed Gemini deep-thinking completion and send-confirmation false positives, composer auto-shrink after sending/queuing, multi-panel observer stalls with single-panel reconnect, and Doubao action-bar over-filtering.
+- Added local dev build fingerprints (`version_name`) and a dedicated `build:release` script for clean store builds.
+
 ## v0.4.22 (2026-10-02)
 
 - Fixed ChatGPT no longer receiving messages sent from ChatDuel. ChatGPT redesigned its page and removed the element hooks (`#prompt-textarea`, and nearly all `data-testid` attributes) the extension relied on to find the input box, the send button and the latest answer. The extension now locates them by the new page's semantic attributes (`role="textbox"`, the send button's accessible label, `data-markdown-text-style`), while still accepting the old ones.

@@ -22,6 +22,28 @@ export interface ChangelogDateParts {
 // 仅收录已正式发布到 Chrome 应用市场的版本里程碑（倒序，面向普通用户）。
 export const CHANGELOG_ENTRIES: readonly ChangelogEntryRecord[] = [
   {
+    version: '0.5.0',
+    date: '2026-12-22',
+    title: {
+      'zh-CN': '原生界面开关、单面板放大与内置更新日志',
+      'en-US': 'Native input toggle, panel expand & in-app changelog',
+    },
+    items: {
+      'zh-CN': [
+        '新增「原生界面」开关：可隐藏各 AI 官方网页自带的输入区，专注在底部共用输入框统一提问，随时一键切换显示',
+        '支持单 AI 面板一键放大与还原，并统一了面板顶栏的操作图标样式，专注查看长回答更清爽',
+        '扩展内新增「更新日志」页面，并可在设置页、版本号和升级提醒弹窗三处直达查看历史版本变化',
+        '修复 Gemini 深度思考阶段误判完成或发送失败、发送后主输入框未回缩、多栏卡顿以及豆包回答误过滤等体验问题',
+      ],
+      'en-US': [
+        'Added a Native UI toggle to hide official AI input boxes so you can focus on the shared composer, with one-click switching back anytime.',
+        'Added one-click expand and restore for any single AI panel and unified top-bar action icons for cleaner reading.',
+        'Added an in-app Changelog page reachable directly from Settings, the version badge, and the post-update notice dialog.',
+        'Fixed Gemini deep-thinking completion and send-confirmation issues, composer auto-shrink after sending, multi-panel stalls, and Doubao answer filtering edge cases.',
+      ],
+    },
+  },
+  {
     version: '0.4.22',
     date: '2026-10-02',
     title: {
