@@ -114,6 +114,7 @@ const dict: Record<UserLanguage, Dict> = {
     'queue.resumeBlocked': '仍需观察约 {seconds} 秒后才能恢复',
     'queue.recheckGenerating': '仍有平台正在生成或状态不明，无法恢复列表',
     'queue.recheckClear': '已确认没有平台继续生成，可以恢复列表',
+    'queue.recheckAutoResumed': '已确认没有平台继续生成，已自动恢复发送',
     'queue.resumeNeedRecheck': '请先重新检查平台状态',
     'attachment.tooLarge': '文件太大（{size}MB）',
     'attachment.readTextFailed': '读取文本文件失败',
@@ -137,6 +138,7 @@ const dict: Record<UserLanguage, Dict> = {
     'send.statusDone': '已完成',
     'send.statusFailed': '发送失败',
     'send.statusUncertain': '状态不确定，可能仍在生成',
+    'send.statusVerifying': '确认状态中…',
     'send.emptyTitle': '输入消息后才能发送',
     'send.lockedPlaceholder': '等待所有 AI 回答完成…',
     'send.lockWaitingTitle': '等待所有 AI 回答完成。点击可手动解锁，但继续发送可能导致上下文不一致。',
@@ -513,6 +515,7 @@ const dict: Record<UserLanguage, Dict> = {
     'queue.resumeBlocked': 'About {seconds} seconds of observation remaining before resuming',
     'queue.recheckGenerating': 'A platform is still generating or its status is unclear; the queue cannot resume',
     'queue.recheckClear': 'Confirmed no platform is still generating; the queue can resume',
+    'queue.recheckAutoResumed': 'Confirmed no platform is still generating; sending is ready',
     'queue.resumeNeedRecheck': 'Re-check platform status first',
     'attachment.tooLarge': 'File is too large ({size} MB)',
     'attachment.readTextFailed': 'Could not read the text file',
@@ -536,6 +539,7 @@ const dict: Record<UserLanguage, Dict> = {
     'send.statusDone': 'Done',
     'send.statusFailed': 'Send failed',
     'send.statusUncertain': 'Status uncertain, may still be generating',
+    'send.statusVerifying': 'Verifying status...',
     'send.emptyTitle': 'Type a message before sending',
     'send.lockedPlaceholder': 'Waiting for all AIs to finish...',
     'send.lockWaitingTitle': 'Waiting for all AIs to finish. Click to unlock manually, but sending again may desync context.',
@@ -839,6 +843,8 @@ const dict: Record<UserLanguage, Dict> = {
     'diagnostic.firstNotice': 'ChatDuel conserve sur cet appareil de récents diagnostics techniques pour résoudre les problèmes d’envoi. Le contenu des conversations est exclu et rien n’est envoyé automatiquement.',
     'settings.prompt.transfer': 'Invite de transfert',
     'help.send.body': 'Saisissez votre question dans le champ commun, puis envoyez-la aux IA activées.',
+    'send.statusVerifying': 'Vérification de l’état…',
+    'queue.recheckAutoResumed': 'Aucune plateforme ne génère plus ; l’envoi est de nouveau prêt',
   },
   'de-DE': {
     'app.settings': 'Einstellungen',
@@ -860,6 +866,8 @@ const dict: Record<UserLanguage, Dict> = {
     'diagnostic.firstNotice': 'ChatDuel speichert aktuelle technische Diagnosedaten auf diesem Gerät, um Versandprobleme zu untersuchen. Gesprächsinhalte sind ausgeschlossen und nichts wird automatisch hochgeladen.',
     'settings.prompt.transfer': 'Weiterleitungs-Prompt',
     'help.send.body': 'Gib deine Frage in das gemeinsame Eingabefeld ein und sende sie an die aktivierten KIs.',
+    'send.statusVerifying': 'Status wird geprüft…',
+    'queue.recheckAutoResumed': 'Keine Plattform generiert mehr; Senden ist wieder bereit',
   },
   'sv-SE': {
     'app.settings': 'Inställningar',
@@ -881,6 +889,8 @@ const dict: Record<UserLanguage, Dict> = {
     'diagnostic.firstNotice': 'ChatDuel sparar senaste tekniska diagnostik lokalt för att felsöka sändning. Samtalsinnehåll utesluts och inget laddas upp automatiskt.',
     'settings.prompt.transfer': 'Vidarebefordringsprompt',
     'help.send.body': 'Skriv i det gemensamma inmatningsfältet och skicka till aktiverade AI.',
+    'send.statusVerifying': 'Verifierar status…',
+    'queue.recheckAutoResumed': 'Bekräftat att ingen plattform genererar längre; sändning är redo igen',
   },
   'nb-NO': {
     'app.settings': 'Innstillinger',
@@ -902,6 +912,8 @@ const dict: Record<UserLanguage, Dict> = {
     'diagnostic.firstNotice': 'ChatDuel lagrer nylig teknisk diagnostikk på denne enheten for å feilsøke sending. Samtaleinnhold utelates, og ingenting lastes opp automatisk.',
     'settings.prompt.transfer': 'Videresendingsprompt',
     'help.send.body': 'Skriv i det felles inndatafeltet og send til aktiverte KI-er.',
+    'send.statusVerifying': 'Bekrefter status…',
+    'queue.recheckAutoResumed': 'Bekreftet at ingen plattform genererer lenger; sending er klar igjen',
   },
   'nl-NL': {
     'app.settings': 'Instellingen',
@@ -923,6 +935,8 @@ const dict: Record<UserLanguage, Dict> = {
     'diagnostic.firstNotice': 'ChatDuel bewaart recente technische diagnostiek op dit apparaat om verzendproblemen te onderzoeken. Gespreksinhoud wordt niet opgenomen en niets wordt automatisch geüpload.',
     'settings.prompt.transfer': 'Doorstuurprompt',
     'help.send.body': 'Typ in het gedeelde invoerveld en stuur naar de ingeschakelde AI’s.',
+    'send.statusVerifying': 'Status controleren…',
+    'queue.recheckAutoResumed': 'Bevestigd dat geen platform nog genereert; verzenden is weer klaar',
   },
   'ja-JP': {
     'app.settings': '設定',
@@ -944,6 +958,8 @@ const dict: Record<UserLanguage, Dict> = {
     'diagnostic.firstNotice': 'ChatDuel は送信問題の調査用に最近の技術診断をこの端末に保存します。会話内容は含まず、自動送信もしません。',
     'settings.prompt.transfer': '転送プロンプト',
     'help.send.body': '下部の共通入力欄に質問を入力して送信すると、有効な AI にまとめて送れます。@ を使うと送信先の AI を指定できます。',
+    'send.statusVerifying': '状態を確認中…',
+    'queue.recheckAutoResumed': '生成中のプラットフォームがないことを確認し、送信を再開しました',
   },
   'ko-KR': {
     'app.settings': '설정',
@@ -965,6 +981,8 @@ const dict: Record<UserLanguage, Dict> = {
     'diagnostic.firstNotice': 'ChatDuel은 전송 문제를 확인하기 위해 최근 기술 진단을 이 기기에 저장합니다. 대화 내용은 포함하지 않으며 자동으로 업로드하지 않습니다.',
     'settings.prompt.transfer': '전달 프롬프트',
     'help.send.body': '하단의 공용 입력창에 질문을 입력하고 보내면 활성화된 AI에 한 번에 전송됩니다. @를 사용하면 특정 AI만 선택할 수 있습니다.',
+    'send.statusVerifying': '상태 확인 중…',
+    'queue.recheckAutoResumed': '생성 중인 플랫폼이 없음을 확인하여 전송을 자동으로 복구했습니다',
   },
 }
 

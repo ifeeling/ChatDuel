@@ -26,6 +26,8 @@ import {
 } from '../lib/file-handler'
 import { createSessionRecord } from '../lib/session-record'
 import {
+  isPlatformStateSafeToResume,
+  pauseReasonFor,
   type PendingQuestion,
   type PendingQuestionDraft,
   type PendingQuestionQueue,
@@ -49,13 +51,24 @@ import {
   type AnswerCollectionRead,
   type AnswerCollectionSendResult,
   type AnswerCollectionTaskDependencies,
+  type AnswerCollectionTaskResult,
 } from '../lib/answer-collection-task'
 import {
   iframeWriteResultTimeoutMs,
   routeTimeoutErrorCode,
+  type ConversationStateResult,
   type PlatformCommunication,
   type ResponseReadResult,
 } from './platform-communication'
+
+/** 触发暂停前静默自动复核各轮等待间隔（默认最多 3 轮：2s -> 3s -> 3s）。 */
+export const SILENT_RECHECK_RETRY_DELAYS_MS = [2_000, 3_000, 3_000] as const
+/** 静默自动复核判定安全所需连续通过的只读探测次数（防思考/搜索切换瞬间的单次抖动误放）。 */
+export const SILENT_RECHECK_REQUIRED_CONSECUTIVE_SAFE = 2
+/** 暂停复核（静默/手动/观察到期）单次读取平台状态的超时时间（毫秒）。 */
+export const PAUSE_RECHECK_READ_TIMEOUT_MS = 2_000
+/** 「再观察 60 秒」观察窗口时长（毫秒）。 */
+export const PAUSE_OBSERVATION_WINDOW_MS = 60_000
 
 /** 一次面板状态更新：哪个平台、什么级别、哪条文案键。翻译与渲染由页面负责。 */
 export interface PanelStatusUpdate {
@@ -90,9 +103,13 @@ export function mapSendResultsToPanelStatuses(
  */
 export function mapSettledResultToPanelStatus(
   platform: AIPlatform,
-  result: Pick<AnswerCollectionPlatformResult, 'status'>,
+  result: Pick<AnswerCollectionPlatformResult, 'status'> & { forceCaptured?: boolean },
 ): PanelStatusUpdate | null {
   if (result.status === 'captured') {
+    // 强制完成只表示正文已写入历史，不代表平台确认停稳；禁止提前亮绿点「已完成」。
+    if (result.forceCaptured === true) {
+      return { platform, level: 'warn', messageKey: 'send.statusUncertain' }
+    }
     return { platform, level: 'ok', messageKey: 'send.statusDone' }
   }
   if (result.status === 'uncertain') {
@@ -258,9 +275,13 @@ export interface QuestionSendCoordinatorDependencies {
   onQueueChanged(): void
   /** 任务结束而历史未保存：页面暂存会话并保留既有日志。 */
   onHistoryUnsaved(payload: { taskId: string; session: Session }): void
+  /** 平台当前是否仍开启（用于剔除已关闭面板，避免复核触发后台重载）。 */
+  isPlatformEnabled?(platform: AIPlatform): boolean
   // ---------- 仅测试用的计时覆盖，生产默认使用真实计时 ----------
   now?(): number
   wait?(milliseconds: number): Promise<void>
+  setTimer?(callback: () => void, milliseconds: number): ReturnType<typeof setTimeout>
+  clearTimer?(id: ReturnType<typeof setTimeout>): void
 }
 
 export interface QuestionSendCoordinator {
@@ -276,6 +297,18 @@ export interface QuestionSendCoordinator {
   dispatchQueued(question: PendingQuestion): Promise<boolean>
   /** 停止等待：暂停当前任务并打断回答收集；没有活动任务时返回 false。 */
   stopWaiting(): boolean
+  /** 当前暂停态是否已通过检查且已过观察期，允许点击「恢复列表」。 */
+  canResumeFromPause(): boolean
+  /** 手动重新检查已暂停平台状态（单飞互斥；空队列安全时一步归位 idle）。 */
+  recheckPausedPlatforms(): Promise<boolean>
+  /** 开启 60 秒观察期并挂真实定时器，到期自动触发一次只读平台复核。 */
+  requestObservation(): boolean
+  /** 从暂停状态恢复队列；未通过检查或仍在观察期内时拒绝并提示。 */
+  resumeFromPause(): boolean
+  /** 面板被关闭/禁用时联动移出暂停目标，避免死锁与后台幽灵重载。 */
+  handlePlatformDisabled(platform: AIPlatform): void
+  /** 页面销毁时清理观察定时器与进行中的复核任务。 */
+  dispose(): void
 }
 
 // File → base64 dataURL(给 iframe 端)
@@ -319,8 +352,319 @@ function toastForEnqueueFailure(
 export function createQuestionSendCoordinator(
   deps: QuestionSendCoordinatorDependencies,
 ): QuestionSendCoordinator {
-  // 当前回答收集任务的打断控制器；stopWaiting 用它打断收集循环。
+  // 当前回答收集任务的打断控制器；stopWaiting 用它打断收集循环与静默复核等待。
   let activeAbortController: AbortController | null = null
+  // 单调递增代际号：任何新任务、观察、恢复、停止等待、关面板或销毁都递增，丢弃过期异步回调。
+  let recoveryEpoch = 0
+  // 是否已通过最近一次平台状态安全检查。
+  let recheckPassed = false
+  // 暂停复核单飞互斥 Promise，防止连点按钮并发发出多组状态查询。
+  let recheckInFlight: Promise<boolean> | null = null
+  // 「再观察 60 秒」真实定时器句柄。
+  let observationTimerId: ReturnType<typeof setTimeout> | null = null
+  // 本轮仍处于核验/不确定黄灯状态的平台集合，确认全部安全时统一切回绿灯「已完成」。
+  const uncertainPanelPlatforms = new Set<AIPlatform>()
+
+  const currentNow = () => (deps.now ? deps.now() : Date.now())
+  const isPlatformEnabled = (platform: AIPlatform) => (
+    deps.isPlatformEnabled ? deps.isPlatformEnabled(platform) : true
+  )
+  const setTimerFn = deps.setTimer ?? ((callback: () => void, ms: number) => globalThis.setTimeout(callback, ms))
+  const clearTimerFn = deps.clearTimer ?? ((id: ReturnType<typeof setTimeout>) => globalThis.clearTimeout(id))
+
+  function waitCancellable(milliseconds: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.resolve()
+    if (deps.wait) {
+      return new Promise<void>((resolve) => {
+        let settled = false
+        const onAbort = () => {
+          if (settled) return
+          settled = true
+          resolve()
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        Promise.resolve(deps.wait!(milliseconds)).then(
+          () => {
+            if (settled) return
+            settled = true
+            signal.removeEventListener('abort', onAbort)
+            resolve()
+          },
+          () => {
+            if (settled) return
+            settled = true
+            signal.removeEventListener('abort', onAbort)
+            resolve()
+          },
+        )
+      })
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        clearTimerFn(timerId)
+        resolve()
+      }
+      const timerId = setTimerFn(() => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, milliseconds)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  function clearObservationTimer(): void {
+    if (observationTimerId === null) return
+    clearTimerFn(observationTimerId)
+    observationTimerId = null
+  }
+
+  function cancelRecovery(resetRecheckPassed = true): void {
+    recoveryEpoch += 1
+    clearObservationTimer()
+    recheckInFlight = null
+    if (resetRecheckPassed) recheckPassed = false
+  }
+
+  function markUncertainPanelsDone(): void {
+    for (const platform of uncertainPanelPlatforms) {
+      if (!isPlatformEnabled(platform)) continue
+      deps.onPanelStatus({
+        platform,
+        level: 'ok',
+        messageKey: 'send.statusDone',
+      })
+    }
+    uncertainPanelPlatforms.clear()
+  }
+
+  function stripDisabledPausedTargets(): AIPlatform[] {
+    const snapshot = deps.queue.snapshot()
+    const enabled: AIPlatform[] = []
+    for (const platform of snapshot.pausedTargetPlatforms) {
+      if (isPlatformEnabled(platform)) {
+        enabled.push(platform)
+      } else {
+        deps.queue.removePausedTargetPlatform(platform)
+        uncertainPanelPlatforms.delete(platform)
+      }
+    }
+    return enabled
+  }
+
+  function canRunSilentForceCaptureRecheck(
+    result: AnswerCollectionTaskResult,
+    abortController: AbortController,
+  ): boolean {
+    if (abortController.signal.aborted) return false
+    if (deps.queue.snapshot().pauseReason) return false
+    if (pauseReasonFor(result) !== 'uncertain') return false
+    if (result.historyStatus !== 'saved') return false
+    const targets = result.session.targetPlatforms
+    if (targets.length === 0) return false
+    let hasForceCaptured = false
+    for (const platform of targets) {
+      const platformResult = result.platforms[platform]
+      if (!platformResult || platformResult.status !== 'captured') return false
+      if (platformResult.forceCaptured === true) hasForceCaptured = true
+    }
+    return hasForceCaptured
+  }
+
+  function buildClearedForceCaptureResult(
+    result: AnswerCollectionTaskResult,
+  ): AnswerCollectionTaskResult {
+    const platforms: Partial<Record<AIPlatform, AnswerCollectionPlatformResult>> = {}
+    for (const [key, value] of Object.entries(result.platforms) as Array<[
+      AIPlatform,
+      AnswerCollectionPlatformResult | undefined,
+    ]>) {
+      if (!value) continue
+      if (value.status === 'captured' && value.forceCaptured === true) {
+        platforms[key] = { status: 'captured', text: value.text }
+      } else {
+        platforms[key] = value
+      }
+    }
+    return { ...result, platforms }
+  }
+
+  function settleSafeRecheck(epoch: number): boolean {
+    if (epoch !== recoveryEpoch) return false
+    const snapshot = deps.queue.snapshot()
+    if (snapshot.status !== 'paused' || !snapshot.pauseReason || snapshot.pauseReason === 'history-unsaved') {
+      return false
+    }
+    markUncertainPanelsDone()
+    const now = currentNow()
+    const observationElapsed = snapshot.resumeBlockedUntil === null || now >= snapshot.resumeBlockedUntil
+    if (snapshot.items.length === 0 && observationElapsed) {
+      clearObservationTimer()
+      deps.queue.resume(now)
+      recheckPassed = false
+      deps.onQueueChanged()
+      deps.onToast({ level: 'success', durationMs: 3000, messageKey: 'queue.recheckAutoResumed' })
+      return true
+    }
+    recheckPassed = true
+    deps.onQueueChanged()
+    deps.onToast({ level: 'success', durationMs: 4000, messageKey: 'queue.recheckClear' })
+    return true
+  }
+
+  function runPauseRecheck(source: 'manual' | 'observation' | 'panel-close'): Promise<boolean> {
+    if (recheckInFlight) return recheckInFlight
+    const snapshot = deps.queue.snapshot()
+    if (snapshot.status !== 'paused' || !snapshot.pauseReason || snapshot.pauseReason === 'history-unsaved') {
+      return Promise.resolve(false)
+    }
+    const epoch = recoveryEpoch
+    const platforms = stripDisabledPausedTargets()
+    if (platforms.length === 0) {
+      return Promise.resolve(settleSafeRecheck(epoch))
+    }
+    const promise = (async () => {
+      try {
+        const entries = await Promise.all(
+          platforms.map(async (platform) => [
+            platform,
+            await deps.communication.readConversationState(platform, PAUSE_RECHECK_READ_TIMEOUT_MS),
+          ] as const),
+        )
+        if (epoch !== recoveryEpoch) return false
+        const currentSnapshot = deps.queue.snapshot()
+        if (
+          currentSnapshot.status !== 'paused'
+          || !currentSnapshot.pauseReason
+          || currentSnapshot.pauseReason === 'history-unsaved'
+        ) {
+          return false
+        }
+        const stillEnabledStates: ConversationStateResult[] = []
+        for (const [platform, state] of entries) {
+          if (isPlatformEnabled(platform)) {
+            stillEnabledStates.push(state)
+          } else {
+            deps.queue.removePausedTargetPlatform(platform)
+            uncertainPanelPlatforms.delete(platform)
+          }
+        }
+        if (stillEnabledStates.length === 0 || isPlatformStateSafeToResume(stillEnabledStates)) {
+          return settleSafeRecheck(epoch)
+        }
+        recheckPassed = false
+        deps.onQueueChanged()
+        if (source !== 'panel-close') {
+          deps.onToast({ level: 'warn', durationMs: 6000, messageKey: 'queue.recheckGenerating' })
+        }
+        return false
+      } finally {
+        if (epoch === recoveryEpoch) {
+          recheckInFlight = null
+        }
+      }
+    })()
+    recheckInFlight = promise
+    return promise
+  }
+
+  async function runSilentForceCaptureRecheck(
+    result: AnswerCollectionTaskResult,
+    abortController: AbortController,
+    epoch: number,
+  ): Promise<{
+    aborted: boolean
+    passed: boolean
+    consecutiveSafeByPlatform: Map<AIPlatform, number>
+    textGrewPlatforms: Set<AIPlatform>
+  }> {
+    const forceCapturedTexts = new Map<AIPlatform, string>()
+    for (const platform of result.session.targetPlatforms) {
+      const platformResult = result.platforms[platform]
+      if (platformResult?.status === 'captured' && platformResult.forceCaptured === true) {
+        forceCapturedTexts.set(platform, platformResult.text.trim())
+      }
+    }
+    const consecutiveSafeByPlatform = new Map<AIPlatform, number>()
+    const textGrewPlatforms = new Set<AIPlatform>()
+    let consecutiveSafe = 0
+    let hardStop = false
+    let silentPassed = false
+
+    for (const delayMs of SILENT_RECHECK_RETRY_DELAYS_MS) {
+      await waitCancellable(delayMs, abortController.signal)
+      if (abortController.signal.aborted || epoch !== recoveryEpoch) {
+        return { aborted: true, passed: false, consecutiveSafeByPlatform, textGrewPlatforms }
+      }
+      const enabledTargets = result.session.targetPlatforms.filter((platform) => isPlatformEnabled(platform))
+      if (enabledTargets.length === 0) {
+        silentPassed = true
+        break
+      }
+      const entries = await Promise.all(
+        enabledTargets.map(async (platform) => [
+          platform,
+          await deps.communication.readConversationState(platform, PAUSE_RECHECK_READ_TIMEOUT_MS),
+        ] as const),
+      )
+      if (abortController.signal.aborted || epoch !== recoveryEpoch) {
+        return { aborted: true, passed: false, consecutiveSafeByPlatform, textGrewPlatforms }
+      }
+      const stillEnabledStates: ConversationStateResult[] = []
+      for (const [platform, state] of entries) {
+        if (!isPlatformEnabled(platform)) continue
+        stillEnabledStates.push(state)
+        const capturedText = forceCapturedTexts.get(platform)
+        const observed = state.lastResponse?.trim() ?? ''
+        const grew = capturedText !== undefined && observed.length > 0 && observed !== capturedText
+        if (grew) {
+          textGrewPlatforms.add(platform)
+          consecutiveSafeByPlatform.set(platform, 0)
+        } else if (isPlatformStateSafeToResume([state])) {
+          consecutiveSafeByPlatform.set(platform, (consecutiveSafeByPlatform.get(platform) ?? 0) + 1)
+        } else {
+          consecutiveSafeByPlatform.set(platform, 0)
+        }
+      }
+      if (stillEnabledStates.length === 0) {
+        silentPassed = true
+        break
+      }
+      // 防误发保险 1：forceCaptured 平台正文继续增长或变化，立即中止静默自愈并进入暂停。
+      if (textGrewPlatforms.size > 0) {
+        hardStop = true
+        break
+      }
+      // 防误发保险 2：确定性异常（未登录 / 官方页不可用）立即短路止损。
+      if (stillEnabledStates.some((state) => (
+        state.needsLogin === true || state.diagnosticErrorCode === 'official-tab-unavailable'
+      ))) {
+        hardStop = true
+        break
+      }
+      // 防误发保险 3：必须连续 2 次只读探测全部安全，才允许静默放行。
+      if (isPlatformStateSafeToResume(stillEnabledStates)) {
+        consecutiveSafe += 1
+        if (consecutiveSafe >= SILENT_RECHECK_REQUIRED_CONSECUTIVE_SAFE) {
+          silentPassed = true
+          break
+        }
+      } else {
+        consecutiveSafe = 0
+      }
+    }
+
+    return {
+      aborted: false,
+      passed: silentPassed && !hardStop,
+      consecutiveSafeByPlatform,
+      textGrewPlatforms,
+    }
+  }
 
   // ---------- 会话网址快照 ----------
   // 发送结算后延时两次拍摄会话网址，落盘为官网会话记录。
@@ -452,8 +796,11 @@ export function createQuestionSendCoordinator(
       deps.sendLock.resetUi()
       return false
     }
+    cancelRecovery(true)
+    uncertainPanelPlatforms.clear()
     const abortController = new AbortController()
     activeAbortController = abortController
+    const deferredForceCapturedPlatforms = new Set<AIPlatform>()
     deps.onQueueChanged()
     const sentAttachmentHandling = attachment?.classification.handling
 
@@ -592,6 +939,20 @@ export function createQuestionSendCoordinator(
           }
         },
         onPlatformSettled: (platform, result) => {
+          if (result.status === 'captured' && result.forceCaptured === true) {
+            // 强制捕获期间保持核验态（非绿灯），暂缓释放发送锁，等待静默复核结算。
+            deferredForceCapturedPlatforms.add(platform)
+            uncertainPanelPlatforms.add(platform)
+            deps.onPanelStatus({
+              platform,
+              level: 'warn',
+              messageKey: 'send.statusVerifying',
+            })
+            return
+          }
+          if (result.status === 'uncertain') {
+            uncertainPanelPlatforms.add(platform)
+          }
           const update = mapSettledResultToPanelStatus(platform, result)
           if (update) {
             deps.onPanelStatus(update)
@@ -604,18 +965,126 @@ export function createQuestionSendCoordinator(
           deps.onPanelStatus(responseStartedPanelStatus(platform))
         },
       },
-    ).then((result) => {
+    ).then(async (result) => {
+      const releaseDisabledTargets = () => {
+        for (const platform of result.session.targetPlatforms) {
+          if (!isPlatformEnabled(platform)) {
+            deps.queue.removePausedTargetPlatform(platform)
+            uncertainPanelPlatforms.delete(platform)
+          }
+        }
+      }
+
+      if (!canRunSilentForceCaptureRecheck(result, abortController)) {
+        for (const platform of deferredForceCapturedPlatforms) {
+          if (isPlatformEnabled(platform)) {
+            deps.onPanelStatus({
+              platform,
+              level: 'warn',
+              messageKey: 'send.statusUncertain',
+            })
+          } else {
+            uncertainPanelPlatforms.delete(platform)
+          }
+          deps.sendLock.finishPlatform(platform)
+        }
+        if (activeAbortController === abortController) {
+          activeAbortController = null
+        }
+        if (result.historyStatus === 'unsaved') {
+          deps.onHistoryUnsaved({ taskId: result.id, session: result.session })
+        }
+        const transition = deps.queue.finishTask(taskId, result)
+        if (transition.kind === 'paused') {
+          recheckPassed = false
+          releaseDisabledTargets()
+        }
+        deps.onQueueChanged()
+        if (transition.kind === 'dispatch') {
+          void redispatchQueued(transition.next, '[AIChatRoom chat] queued question failed to start')
+        }
+        return
+      }
+
+      const epoch = recoveryEpoch
+      const outcome = await runSilentForceCaptureRecheck(result, abortController, epoch)
       if (activeAbortController === abortController) {
         activeAbortController = null
       }
-      if (result.historyStatus === 'unsaved') {
-        deps.onHistoryUnsaved({ taskId: result.id, session: result.session })
+
+      if (outcome.aborted) {
+        for (const platform of deferredForceCapturedPlatforms) {
+          if (isPlatformEnabled(platform)) {
+            deps.onPanelStatus({
+              platform,
+              level: 'warn',
+              messageKey: 'send.statusUncertain',
+            })
+          } else {
+            uncertainPanelPlatforms.delete(platform)
+          }
+          deps.sendLock.finishPlatform(platform)
+        }
+        const transition = deps.queue.finishTask(taskId, result)
+        if (transition.kind === 'paused') {
+          recheckPassed = false
+          releaseDisabledTargets()
+        }
+        deps.onQueueChanged()
+        return
+      }
+
+      if (outcome.passed) {
+        for (const platform of deferredForceCapturedPlatforms) {
+          if (isPlatformEnabled(platform)) {
+            deps.onPanelStatus({
+              platform,
+              level: 'ok',
+              messageKey: 'send.statusDone',
+            })
+          }
+          deps.sendLock.finishPlatform(platform)
+        }
+        uncertainPanelPlatforms.clear()
+        const transition = deps.queue.finishTask(taskId, buildClearedForceCaptureResult(result))
+        deps.onQueueChanged()
+        if (transition.kind === 'dispatch') {
+          void redispatchQueued(transition.next, '[AIChatRoom chat] queued question failed to start')
+        }
+        return
+      }
+
+      for (const platform of deferredForceCapturedPlatforms) {
+        deps.sendLock.finishPlatform(platform)
+        if (!isPlatformEnabled(platform)) {
+          uncertainPanelPlatforms.delete(platform)
+          continue
+        }
+        const safeStreak = outcome.consecutiveSafeByPlatform.get(platform) ?? 0
+        if (
+          !outcome.textGrewPlatforms.has(platform)
+          && safeStreak >= SILENT_RECHECK_REQUIRED_CONSECUTIVE_SAFE
+        ) {
+          deps.onPanelStatus({
+            platform,
+            level: 'ok',
+            messageKey: 'send.statusDone',
+          })
+          uncertainPanelPlatforms.delete(platform)
+        } else {
+          deps.onPanelStatus({
+            platform,
+            level: 'warn',
+            messageKey: 'send.statusUncertain',
+          })
+        }
       }
       const transition = deps.queue.finishTask(taskId, result)
-      deps.onQueueChanged()
-      if (transition.kind === 'dispatch') {
-        void redispatchQueued(transition.next, '[AIChatRoom chat] queued question failed to start')
+      if (transition.kind === 'paused') {
+        recheckPassed = false
+        releaseDisabledTargets()
       }
+      deps.onQueueChanged()
     }).catch((error) => {
       if (activeAbortController === abortController) {
         activeAbortController = null
@@ -709,8 +1178,101 @@ export function createQuestionSendCoordinator(
     stopWaiting(): boolean {
       const taskId = deps.queue.snapshot().activeTaskId
       if (!taskId || !deps.queue.pauseForUserStop(taskId)) return false
+      cancelRecovery(true)
       activeAbortController?.abort()
       return true
+    },
+
+    canResumeFromPause(): boolean {
+      const snapshot = deps.queue.snapshot()
+      if (snapshot.status !== 'paused' || !snapshot.pauseReason) return false
+      const now = currentNow()
+      return recheckPassed
+        && (snapshot.resumeBlockedUntil === null || now >= snapshot.resumeBlockedUntil)
+    },
+
+    recheckPausedPlatforms(): Promise<boolean> {
+      return runPauseRecheck('manual')
+    },
+
+    requestObservation(): boolean {
+      const snapshot = deps.queue.snapshot()
+      if (snapshot.status !== 'paused' || !snapshot.pauseReason || snapshot.pauseReason === 'history-unsaved') {
+        return false
+      }
+      cancelRecovery(true)
+      if (!deps.queue.requestObservation(PAUSE_OBSERVATION_WINDOW_MS, currentNow())) {
+        return false
+      }
+      const scheduledEpoch = recoveryEpoch
+      observationTimerId = setTimerFn(() => {
+        observationTimerId = null
+        if (scheduledEpoch !== recoveryEpoch) return
+        void runPauseRecheck('observation')
+      }, PAUSE_OBSERVATION_WINDOW_MS)
+      deps.onQueueChanged()
+      return true
+    },
+
+    resumeFromPause(): boolean {
+      const snapshot = deps.queue.snapshot()
+      if (!snapshot.pauseReason) return false
+      const now = currentNow()
+      if (snapshot.resumeBlockedUntil !== null && now < snapshot.resumeBlockedUntil) {
+        const seconds = Math.ceil((snapshot.resumeBlockedUntil - now) / 1000)
+        deps.onToast({
+          level: 'warn',
+          durationMs: 3000,
+          messageKey: 'queue.resumeBlocked',
+          params: { seconds },
+        })
+        return false
+      }
+      if (!recheckPassed) {
+        deps.onToast({
+          level: 'warn',
+          durationMs: 3000,
+          messageKey: 'queue.resumeNeedRecheck',
+        })
+        return false
+      }
+      cancelRecovery(true)
+      const transition = deps.queue.resume(now)
+      deps.onQueueChanged()
+      if (transition.kind === 'dispatch') {
+        void redispatchQueued(
+          transition.next,
+          '[AIChatRoom chat] queued question failed to start on resume',
+        )
+      }
+      return transition.kind !== 'ignored'
+    },
+
+    handlePlatformDisabled(platform: AIPlatform): void {
+      uncertainPanelPlatforms.delete(platform)
+      const removed = deps.queue.removePausedTargetPlatform(platform)
+      const snapshot = deps.queue.snapshot()
+      if (snapshot.status !== 'paused' || !snapshot.pauseReason || snapshot.pauseReason === 'history-unsaved') {
+        return
+      }
+      if (!removed) return
+      const remaining = stripDisabledPausedTargets()
+      if (remaining.length === 0) {
+        cancelRecovery(true)
+        settleSafeRecheck(recoveryEpoch)
+        return
+      }
+      if (recheckInFlight) {
+        cancelRecovery(false)
+      }
+      void runPauseRecheck('panel-close')
+    },
+
+    dispose(): void {
+      cancelRecovery(true)
+      activeAbortController?.abort()
+      activeAbortController = null
+      uncertainPanelPlatforms.clear()
     },
   }
 }

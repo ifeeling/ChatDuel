@@ -94,7 +94,7 @@ function copyQuestion(question: PendingQuestion): PendingQuestion {
   }
 }
 
-function pauseReasonFor(
+export function pauseReasonFor(
   result: AnswerCollectionTaskResult,
 ): QueuePauseReason | null {
   if (result.historyStatus === 'unsaved') return 'history-unsaved'
@@ -340,6 +340,18 @@ export class PendingQuestionQueue {
   requestObservation(ms: number, now: number): boolean {
     if (!this.pauseReason) return false
     this.resumeBlockedUntil = now + ms
+    return true
+  }
+
+  /**
+   * 将已关闭或移出的平台从暂停目标列表中剔除，避免后续复核误探并触发后台重载。
+   * 仅在已暂停且该平台确实在目标列表中时返回 true。
+   */
+  removePausedTargetPlatform(platform: AIPlatform): boolean {
+    if (!this.pauseReason) return false
+    const nextTargets = this.pausedTargetPlatforms.filter((item) => item !== platform)
+    if (nextTargets.length === this.pausedTargetPlatforms.length) return false
+    this.pausedTargetPlatforms = nextTargets
     return true
   }
 
