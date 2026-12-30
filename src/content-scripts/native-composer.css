@@ -15,10 +15,7 @@ html[data-chatduel-native="hidden"] :is(
   div[data-testid="chat_input"],
   div[data-testid="chat_footer_skill_bar"],
   .chat-editor:has(.chat-input-editor),
-  .chat-input-box:has(.chat-input-editor),
-  form:has(textarea.message-input-textarea),
-  .message-input-container:has(textarea.message-input-textarea),
-  .chat-message-input:has(textarea.message-input-textarea)
+  .chat-input-box:has(.chat-input-editor)
 ) {
   position: absolute !important;
   width: 1px !important;

@@ -13,7 +13,6 @@ A Chrome extension that lets you compare answers from multiple AIs side by side 
 - Doubao (豆包)
 - DeepSeek
 - Kimi
-- Qwen
 
 You can show up to **3 panels** at the same time.
 
@@ -28,7 +27,7 @@ Get ChatDuel from your browser's extension store:
 
 - **Shared input box** — type once at the bottom and send to all enabled AIs at once.
 - **Pending question management** — while answers are being collected, queued questions can be edited, deleted, and reordered before they are sent. A queued question may include one attachment that can be reviewed, removed, or replaced; queued attachments are limited to 50 MB in total. The queue stays hidden until at least one question is pending.
-- **Target a specific AI** — prefix with `@chatgpt`, `@claude`, `@gemini`, `@doubao`, `@deepseek`, `@kimi`, `@qwen`, or use the @-candidate menu, to send to just one.
+- **Target a specific AI** — prefix with `@chatgpt`, `@claude`, `@gemini`, `@doubao`, `@deepseek`, `@kimi`, or use the @-candidate menu, to send to just one.
 - **Panel management** — each AI's title bar can switch or close the AI in that slot; "Add AI" brings hidden AIs back. If the target AI is already shown, the two panels swap positions.
 - **Attachments** — images, TXT and CSV (sent as inline text), plus Markdown, HTML, PDF, Word, and Excel as real uploaded files. Other/unrecognized file types are attempted automatically too (a direct-upload attempt, then a paste fallback) unless the target platform rejects them, in which case they fall back to manual upload. Executable/script files (`.exe`, `.sh`, etc.) are blocked outright.
 - **Forwarding** — pick one or more past answers from an AI and forward them to another AI for interpretation.
@@ -43,7 +42,7 @@ Get ChatDuel from your browser's extension store:
 
 | | Records | Official-site sessions |
 | --- | --- | --- |
-| What it saves | User question, actual sent content, attachments, AI replies | Official conversation URL (ChatGPT / Gemini / Doubao / DeepSeek / Claude / Kimi / Qwen) + AI state shown at the time |
+| What it saves | User question, actual sent content, attachments, AI replies | Official conversation URL (ChatGPT / Gemini / Doubao / DeepSeek / Claude / Kimi) + AI state shown at the time |
 | Main use | Review each round, copy per block, copy/export Markdown, summarize, forward | Restore panels and reopen an old official chat to continue |
 
 In short: to look back at a past AI answer, use **Records**; to return to an old official conversation, use **Official-site sessions**.
@@ -55,7 +54,7 @@ The settings button (bottom-left of the extension) has a "Usage help" tab explai
 ## Disclaimer & Limitations
 
 - **Not an API aggregator.** ChatDuel does not require or use any API keys. It drives the official web UIs you are already logged into.
-- **No affiliation.** ChatDuel is an independent open-source project and is not affiliated with, authorized, or endorsed by OpenAI, Google, Anthropic, ByteDance, DeepSeek, Moonshot AI, Alibaba Cloud, or any other AI provider.
+- **No affiliation.** ChatDuel is an independent open-source project and is not affiliated with, authorized, or endorsed by OpenAI, Google, Anthropic, ByteDance, DeepSeek, Moonshot AI, or any other AI provider.
 - **Compatibility notice.** Because ChatDuel relies on the official web interfaces of third-party AI providers, future updates, DOM changes, login-flow changes, or Content Security Policy (CSP) adjustments by those providers may temporarily affect or break compatibility. We fix breakages as they are reported, but cannot guarantee uninterrupted operation.
 
 ## Permissions

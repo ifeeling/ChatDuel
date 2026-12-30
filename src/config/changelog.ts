@@ -22,6 +22,26 @@ export interface ChangelogDateParts {
 // 仅收录已正式发布到 Chrome 应用市场的版本里程碑（倒序，面向普通用户）。
 export const CHANGELOG_ENTRIES: readonly ChangelogEntryRecord[] = [
   {
+    version: '0.6.0',
+    date: '2026-12-30',
+    title: {
+      'zh-CN': '新增 Kimi 支持与按需最小权限升级',
+      'en-US': 'Kimi support & on-demand site permissions',
+    },
+    items: {
+      'zh-CN': [
+        '新增 Kimi 完整支持：支持文字对话、图片与 TXT/PDF 文档上传、跨 AI 转发、对比总结、官网会话恢复及隐藏官方输入区',
+        '全部 6 家 AI 官网统一升级为「按需申请权限」模型：升级不再导致扩展被停用，提供页内一键批量授权、设置页极简权限说明以及撤权后自动清理脚本与规则',
+        '优化切换 AI 菜单的高度与滚动条、泛化默认汇总意见模板以适配任意启用组合，并修复切换英文时未授权状态文案未同步刷新的小问题',
+      ],
+      'en-US': [
+        'Added full Kimi support including text chat, image and TXT/PDF uploads, cross-AI forwarding, comparison summaries, official session recovery, and hiding the native input box.',
+        'Migrated all 6 supported AI sites to on-demand permissions so upgrades no longer disable the extension, with one-click in-page batch grants, concise permission tooltips in Settings, and automatic cleanup when access is revoked.',
+        'Made the panel switch menu scrollable, generalized the default opinion-digest summary template for any enabled AI combination, and fixed minor English UI refresh issues.',
+      ],
+    },
+  },
+  {
     version: '0.5.0',
     date: '2026-12-22',
     title: {

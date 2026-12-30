@@ -18,7 +18,7 @@ export const MAX_STORAGE_SEQUENCE = Number.MAX_SAFE_INTEGER
 export const MAX_WAIT_MS = 3_600_000
 export const MAX_RETRY_COUNT = 100
 
-const PLATFORMS = ['chatgpt', 'gemini', 'doubao', 'deepseek', 'claude', 'kimi', 'qwen'] as const
+const PLATFORMS = ['chatgpt', 'gemini', 'doubao', 'deepseek', 'claude', 'kimi'] as const
 const COMPONENTS = [
   'chat-ui',
   'background',

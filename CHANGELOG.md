@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6.0 (2026-12-30)
+
+- Added full Kimi support (`https://www.kimi.com/` and `https://kimi.com/` bare-domain redirect), including text chat, image/TXT/PDF uploads, forwarding, summarizing, official-session recovery, and Native UI hiding. Fixed Lexical asynchronous double-write and `.process-flow.is-single-thinking` answer filtering issues found during live browser verification.
+- Migrated all 6 supported AI websites to MV3 on-demand `optional_host_permissions` with dynamic content-script registration (`scripting`) and scoped DNR embed rules so upgrades do not disable the extension. Added concise in-page batch authorization prompts, hover permission explanations in Settings, and automatic script/rule cleanup when site access is revoked.
+- Added scrollable height capping on the panel switch menu for growing platform lists, generalized the default opinion-digest summary template across all enabled AIs, and fixed language-switch refresh edge cases.
+
 ## v0.5.0 (2026-12-22)
 
 - Added a Native UI toggle to hide official AI web input areas (using clipping instead of `display: none` so stop-generating signals stay reliable), plus a ChatGPT main-world composer helper and `https://*.claude.ai/*` coverage for Claude embedded subdomains.

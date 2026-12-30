@@ -29,7 +29,7 @@ Next to the shared input box (the one question box that broadcasts to multiple p
 
 ## Supported official AI domains
 
-ChatDuel requests access to supported official AI websites **on demand** via MV3 `optional_host_permissions` and registers bundled content scripts dynamically (via `scripting`) only after you grant access to each site: `chatgpt.com`, `gemini.google.com`, `doubao.com` / `www.doubao.com`, `chat.deepseek.com`, `claude.ai` (plus `https://*.claude.ai/*`, used locally to hide Claude's native input area when the Native UI toggle is enabled), `www.kimi.com` / `kimi.com`, and `chat.qwen.ai`. These scripts run entirely inside your browser and never upload your chat content to ChatDuel servers.
+ChatDuel requests access to supported official AI websites **on demand** via MV3 `optional_host_permissions` and registers bundled content scripts dynamically (via `scripting`) only after you grant access to each site: `chatgpt.com`, `gemini.google.com`, `doubao.com` / `www.doubao.com`, `chat.deepseek.com`, `claude.ai` (plus `https://*.claude.ai/*`, used locally to hide Claude's native input area when the Native UI toggle is enabled), and `www.kimi.com` / `kimi.com`. These scripts run entirely inside your browser and never upload your chat content to ChatDuel servers.
 
 ## What we do NOT do
 

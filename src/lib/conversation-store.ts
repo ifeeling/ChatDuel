@@ -25,11 +25,6 @@ export function isSpecificConversationUrl(platform: AIPlatform, url: string | un
       return (parsed.hostname === 'kimi.com' || parsed.hostname.endsWith('.kimi.com'))
         && /^\/chat\/[^/]+/.test(parsed.pathname)
     }
-    if (platform === 'qwen') {
-      return parsed.hostname === 'chat.qwen.ai'
-        && /^\/c\/[a-f0-9-]+(?:\/|$)/i.test(parsed.pathname)
-        && !/^\/c\/new-chat(?:\/|$)/i.test(parsed.pathname)
-    }
   } catch {
     return false
   }
