@@ -87,7 +87,11 @@ export function createFloatingTooltip(options: FloatingTooltipOptions = {}): Flo
     const vh = win.innerHeight || doc.documentElement.clientHeight || 768
 
     const placement = anchor.dataset.tooltipPlacement === 'bottom' ? 'bottom' : 'top'
-    const align = anchor.dataset.tooltipAlign === 'right' ? 'right' : 'center'
+    const align = anchor.dataset.tooltipAlign === 'right'
+      ? 'right'
+      : anchor.dataset.tooltipAlign === 'left'
+        ? 'left'
+        : 'center'
 
     let top = placement === 'bottom'
       ? anchorRect.bottom + FLOATING_TOOLTIP_OFFSET_PX
@@ -101,7 +105,9 @@ export function createFloatingTooltip(options: FloatingTooltipOptions = {}): Flo
 
     let left = align === 'right'
       ? anchorRect.right - tipW
-      : anchorRect.left + anchorRect.width / 2 - tipW / 2
+      : align === 'left'
+        ? anchorRect.left
+        : anchorRect.left + anchorRect.width / 2 - tipW / 2
     left = Math.max(margin, Math.min(left, Math.max(margin, vw - tipW - margin)))
 
     element.style.top = `${Math.round(top)}px`

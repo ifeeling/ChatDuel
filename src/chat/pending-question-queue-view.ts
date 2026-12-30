@@ -109,6 +109,7 @@ export function renderPendingQuestionQueue(
   // 暂停时即使列表是空的也要露出来。否则发送按钮会停在「加入后续列表」并拒绝新消息，用户看不到重新检查。
   const visible = snapshot.items.length > 0 || snapshot.status === 'paused'
   container.hidden = !visible
+  container.classList.toggle('is-paused', snapshot.status === 'paused')
   if (!visible) return
 
   requiredElement(container, '#pending-question-title').textContent = options.text.title(
