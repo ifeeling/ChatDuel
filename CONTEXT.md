@@ -29,7 +29,7 @@ _Avoid_：消息、指令、请求
 _Avoid_：发送管理器、发送服务、发送编排器
 
 **适配器工具包**：
-被五个平台适配器共用的、平台无关的 DOM 行为集合；它不区分平台，各家适配器把自己的选择器与写值、触发、评分策略交给它执行，从而取代原先散落各文件的逐字副本。实现位于 `src/adapters/shared/`，决策与落地见 ADR-0005（候选 5，父 issue #34）。
+被各平台适配器共用的、平台无关的 DOM 行为集合；它不区分平台，各家适配器把自己的选择器与写值、触发、评分策略交给它执行，从而取代原先散落各文件的逐字副本。实现位于 `src/adapters/shared/`，决策与落地见 ADR-0005（候选 5，父 issue #34）。
 _Avoid_：适配公共库、适配器基类、DOM 工具箱
 
 **适配原语**：
@@ -53,5 +53,5 @@ _Avoid_：敏感信息检测、Gatekeeper、内容审核
 _Avoid_：候选打分、发送前快照、候选基线
 
 **平台就绪体检**：
-用户可手动触发的、对每个正在显示的平台并行做的三项只读检查——iframe 是否成功加载目标站点（未被拦截、未跳到网络错误页）、content-script 命令桥是否当下可响应（ping 原语）、是否可能未登录（登录探测扩展到全部 5 个平台）；三项结果各自独立展示，登录问题需要人工去登录，不计入"一键修复"的自动修复范围。实现位于 `src/chat/platform-health-check.ts`（体检本体）与 `src/adapters/shared/login-probe.ts`（登录探测原语），落地追踪 [issue #13](https://github.com/ifeeling/ChatDuel-extension-private/issues/13)。
+用户可手动触发的、对每个正在显示的平台并行做的三项只读检查——iframe 是否成功加载目标站点（未被拦截、未跳到网络错误页）、content-script 命令桥是否当下可响应（ping 原语）、是否可能未登录（登录探测覆盖全部已支持平台，列表以 `src/lib/ai-platforms.ts` 为准）；三项结果各自独立展示，登录问题需要人工去登录，不计入"一键修复"的自动修复范围。实现位于 `src/chat/platform-health-check.ts`（体检本体）与 `src/adapters/shared/login-probe.ts`（登录探测原语），落地追踪 [issue #13](https://github.com/ifeeling/ChatDuel-extension-private/issues/13)。
 _Avoid_：健康检查、诊断面板、连通性检测
