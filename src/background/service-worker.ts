@@ -10,12 +10,17 @@
 // 的官方页面之间通信走 window.postMessage 直连,不经过 SW(因为 iframe
 // 没有 tabId,SW 找不到它们)。详见 docs/postmortems/2026-06-09-iframe-no-response.md
 
-import { enableEmbedRules, disableEmbedRules, getEmbedRuleCleanupIds } from './dnr-rules'
+import { disableEmbedRules } from './dnr-rules'
+import {
+  createDefaultDynamicScriptsDependencies,
+  createPermissionsRuntimeSyncer,
+} from './dynamic-scripts'
 import { removeTrackedChatTab } from './embed-rule-lifecycle'
 import { createDiagnosticWriter, handleDiagnosticWriterMessage } from './diagnostic-writer'
 import { routeOfficialTabCommand } from './official-tab-router'
 import { handleRuntimeMessage } from './runtime-message-router'
 import { SUPPORTED_PLATFORMS } from '../lib/ai-platforms'
+import { getPlatformOfficialTabPrefixes } from '../lib/platform-permissions'
 import { recordExtensionUpdate } from '../lib/extension-update-notice'
 import {
   REMOTE_SELECTOR_CONFIG_STORAGE_KEY,
@@ -27,17 +32,12 @@ import type { AIPlatform } from '../types'
 
 const CHAT_PAGE_URL = 'src/chat/chat.html'
 
-const PLATFORM_URL_PREFIXES: Record<AIPlatform, string[]> = {
-  chatgpt: ['https://chatgpt.com/'],
-  gemini: ['https://gemini.google.com/'],
-  doubao: ['https://www.doubao.com/', 'https://doubao.com/'],
-  deepseek: ['https://chat.deepseek.com/'],
-  claude: ['https://claude.ai/'],
-}
-
 const CHAT_TAB_IDS_KEY = 'chatTabIds'
 const USER_SETTINGS_STORAGE_KEY = 'userSettings'
 const SELECTOR_CONFIG_REFRESH_ALARM = 'selector-config-refresh'
+const permissionsRuntimeSyncer = createPermissionsRuntimeSyncer(
+  createDefaultDynamicScriptsDependencies(async () => (await getChatTabIds()).size > 0),
+)
 const diagnosticWriter = createDiagnosticWriter(
   chrome.storage.local,
   chrome.runtime.getManifest().version,
@@ -76,7 +76,7 @@ async function removeChatTabId(id: number): Promise<{ wasTracked: boolean; shoul
 }
 
 async function findOfficialTab(platform: AIPlatform): Promise<chrome.tabs.Tab | null> {
-  for (const prefix of PLATFORM_URL_PREFIXES[platform]) {
+  for (const prefix of getPlatformOfficialTabPrefixes(platform)) {
     const tabs = await chrome.tabs.query({ url: `${prefix}*` })
     if (tabs[0]) return tabs[0]
   }
@@ -123,8 +123,8 @@ async function refreshRemoteSelectorConfig(): Promise<boolean> {
   }
 }
 
-// ---------- 启动时的兜底清理 ----------
-// 之前会话可能崩溃 / beforeunload 没跑成功,先清掉旧的 DNR 规则
+// ---------- 启动时的兜底清理与动态脚本同步 ----------
+// 之前会话可能崩溃 / beforeunload 没跑成功,按当前授权同步脚本并在空闲时清理旧的 DNR 规则
 chrome.runtime.onInstalled.addListener((details) => {
   void recordExtensionUpdate(
     details,
@@ -133,14 +133,29 @@ chrome.runtime.onInstalled.addListener((details) => {
   ).catch((e) => console.warn('[ChatDuel] failed to record extension update', e))
   scheduleSelectorConfigRefresh()
   void refreshRemoteSelectorConfig()
-  chrome.declarativeNetRequest
-    .updateDynamicRules({ removeRuleIds: getEmbedRuleCleanupIds() })
-    .catch((e) => console.warn('[ChatDuel] startup cleanup failed', e))
+  void permissionsRuntimeSyncer
+    .sync({ forceRefreshScripts: true, cleanupDnrWhenIdle: true })
+    .catch((e) => console.warn('[ChatDuel] startup sync failed', e))
 })
 
 chrome.runtime.onStartup.addListener(() => {
   scheduleSelectorConfigRefresh()
   void refreshRemoteSelectorConfig()
+  void permissionsRuntimeSyncer
+    .sync()
+    .catch((e) => console.warn('[ChatDuel] onStartup sync failed', e))
+})
+
+chrome.permissions?.onAdded?.addListener(() => {
+  void permissionsRuntimeSyncer
+    .sync()
+    .catch((e) => console.warn('[ChatDuel] permissions.onAdded sync failed', e))
+})
+
+chrome.permissions?.onRemoved?.addListener(() => {
+  void permissionsRuntimeSyncer
+    .sync()
+    .catch((e) => console.warn('[ChatDuel] permissions.onRemoved sync failed', e))
 })
 
 chrome.alarms?.onAlarm.addListener((alarm) => {
@@ -175,7 +190,7 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
 chrome.tabs.onUpdated.addListener(async (tabId, _change, tab) => {
   if (!tab.url) return
   for (const p of SUPPORTED_PLATFORMS) {
-    if (PLATFORM_URL_PREFIXES[p].some((prefix) => tab.url?.startsWith(prefix))) {
+    if (getPlatformOfficialTabPrefixes(p).some((prefix) => tab.url?.startsWith(prefix))) {
       const t = await findOfficialTab(p)
       await broadcastToChatTabs({ type: 'tab-status-changed', platform: p, exists: !!t })
     }
@@ -203,7 +218,9 @@ chrome.runtime.onMessage.addListener((msg: { type: string; [k: string]: unknown 
   const runtimeResponse = handleRuntimeMessage(msg, sender, {
     addChatTabId,
     removeChatTabId,
-    enableEmbedRules,
+    enableEmbedRules: async () => {
+      await permissionsRuntimeSyncer.sync({ forceSyncDnr: true })
+    },
     disableEmbedRules,
     findOfficialTab,
     getStoredSelectorConfig,

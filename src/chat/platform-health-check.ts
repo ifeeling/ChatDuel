@@ -12,6 +12,8 @@ export type HealthCheckStatus = 'ok' | 'fail' | 'unknown'
 
 export interface PlatformHealthCheckResult {
   platform: AIPlatform
+  /** 站点 host 权限是否已授予；未授权时其余检查短路为 unknown 且不可自动刷新修复。 */
+  permission: { status: HealthCheckStatus }
   /**
    * iframe 是否成功加载了目标站点，复用 platform-communication.ts 路由选择时
    * 已有的判断（frame.src 是否落在 chrome-error:// 网络错误兜底页）。
@@ -29,6 +31,8 @@ export interface PlatformHealthCheckResult {
 
 export interface PlatformHealthCheckDependencies {
   communication: Pick<PlatformCommunication, 'routeFor' | 'readConversationState' | 'pingContentScript'>
+  /** 可选权限探测；传入并返回 false 时直接短路为 permission: fail。 */
+  hasPermission?: (platform: AIPlatform) => Promise<boolean> | boolean
   /** 每项检查的超时时间；对齐 ai-arena 参考实现的 5 秒。 */
   timeoutMs?: number
 }
@@ -37,6 +41,19 @@ export async function checkPlatformHealth(
   platform: AIPlatform,
   dependencies: PlatformHealthCheckDependencies,
 ): Promise<PlatformHealthCheckResult> {
+  if (dependencies.hasPermission) {
+    const granted = await dependencies.hasPermission(platform)
+    if (!granted) {
+      return {
+        platform,
+        permission: { status: 'fail' },
+        frame: { status: 'unknown' },
+        ping: { status: 'unknown' },
+        login: { status: 'unknown' },
+      }
+    }
+  }
+
   const timeoutMs = dependencies.timeoutMs ?? 5000
   const { communication } = dependencies
 
@@ -57,6 +74,7 @@ export async function checkPlatformHealth(
 
   return {
     platform,
+    permission: { status: 'ok' },
     frame: { status: frameStatus },
     ping: { status: pingStatus },
     login: {
@@ -73,7 +91,8 @@ export function checkAllPlatformsHealth(
   return Promise.all(platforms.map((platform) => checkPlatformHealth(platform, dependencies)))
 }
 
-/** 一项检查是否可以被"重开/刷新"这类通用操作自动修复（登录需要人工，排除在外）。 */
+/** 一项检查是否可以被"重开/刷新"这类通用操作自动修复（未授权和登录需要人工，排除在外）。 */
 export function isAutoFixable(result: PlatformHealthCheckResult): boolean {
+  if (result.permission.status === 'fail') return false
   return result.frame.status === 'fail' || result.ping.status === 'fail'
 }

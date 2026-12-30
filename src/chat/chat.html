@@ -8,6 +8,10 @@
 </head>
 <body>
   <div class="app">
+    <section id="permission-banner" class="permission-banner" hidden aria-live="polite">
+      <span id="permission-banner-copy" class="permission-banner-copy"></span>
+      <button id="btn-grant-missing-permissions" class="permission-banner-btn" type="button">一键授权</button>
+    </section>
     <main class="panels">
       <section class="panel" data-platform="gemini">
         <header class="panel-header">
@@ -39,7 +43,17 @@
             <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
           </button>
         </header>
-        <iframe class="panel-iframe" data-platform="gemini" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+        <div class="panel-body">
+          <iframe class="panel-iframe" data-platform="gemini" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+          <div class="panel-auth-overlay" data-platform="gemini" hidden>
+            <div class="panel-auth-card">
+              <div class="panel-auth-icon" aria-hidden="true">✦</div>
+              <h3 class="panel-auth-title" data-auth-title="gemini">尚未授权访问 Gemini</h3>
+              <p class="panel-auth-desc" data-auth-desc="gemini">ChatDuel 仅在你启用时请求该站点访问权限，用于内嵌对话与同步发送。</p>
+              <button class="panel-auth-grant-btn" type="button" data-platform="gemini">授权并加载</button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <div class="splitter"></div>
@@ -74,7 +88,17 @@
             <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
           </button>
         </header>
-        <iframe class="panel-iframe" data-platform="chatgpt" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+        <div class="panel-body">
+          <iframe class="panel-iframe" data-platform="chatgpt" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+          <div class="panel-auth-overlay" data-platform="chatgpt" hidden>
+            <div class="panel-auth-card">
+              <div class="panel-auth-icon" aria-hidden="true">✨</div>
+              <h3 class="panel-auth-title" data-auth-title="chatgpt">尚未授权访问 ChatGPT</h3>
+              <p class="panel-auth-desc" data-auth-desc="chatgpt">ChatDuel 仅在你启用时请求该站点访问权限，用于内嵌对话与同步发送。</p>
+              <button class="panel-auth-grant-btn" type="button" data-platform="chatgpt">授权并加载</button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <div class="splitter"></div>
@@ -109,7 +133,17 @@
             <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
           </button>
         </header>
-        <iframe class="panel-iframe" data-platform="doubao" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+        <div class="panel-body">
+          <iframe class="panel-iframe" data-platform="doubao" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+          <div class="panel-auth-overlay" data-platform="doubao" hidden>
+            <div class="panel-auth-card">
+              <div class="panel-auth-icon" aria-hidden="true">豆</div>
+              <h3 class="panel-auth-title" data-auth-title="doubao">尚未授权访问 豆包</h3>
+              <p class="panel-auth-desc" data-auth-desc="doubao">ChatDuel 仅在你启用时请求该站点访问权限，用于内嵌对话与同步发送。</p>
+              <button class="panel-auth-grant-btn" type="button" data-platform="doubao">授权并加载</button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <div class="splitter"></div>
@@ -144,7 +178,17 @@
             <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
           </button>
         </header>
-        <iframe class="panel-iframe" data-platform="deepseek" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+        <div class="panel-body">
+          <iframe class="panel-iframe" data-platform="deepseek" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+          <div class="panel-auth-overlay" data-platform="deepseek" hidden>
+            <div class="panel-auth-card">
+              <div class="panel-auth-icon" aria-hidden="true">DS</div>
+              <h3 class="panel-auth-title" data-auth-title="deepseek">尚未授权访问 DeepSeek</h3>
+              <p class="panel-auth-desc" data-auth-desc="deepseek">ChatDuel 仅在你启用时请求该站点访问权限，用于内嵌对话与同步发送。</p>
+              <button class="panel-auth-grant-btn" type="button" data-platform="deepseek">授权并加载</button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <div class="splitter"></div>
@@ -179,7 +223,17 @@
             <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
           </button>
         </header>
-        <iframe class="panel-iframe" data-platform="claude" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+        <div class="panel-body">
+          <iframe class="panel-iframe" data-platform="claude" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+          <div class="panel-auth-overlay" data-platform="claude" hidden>
+            <div class="panel-auth-card">
+              <div class="panel-auth-icon" aria-hidden="true">✺</div>
+              <h3 class="panel-auth-title" data-auth-title="claude">尚未授权访问 Claude</h3>
+              <p class="panel-auth-desc" data-auth-desc="claude">ChatDuel 仅在你启用时请求该站点访问权限，用于内嵌对话与同步发送。</p>
+              <button class="panel-auth-grant-btn" type="button" data-platform="claude">授权并加载</button>
+            </div>
+          </div>
+        </div>
       </section>
 
     </main>
@@ -369,6 +423,7 @@
                 <span class="site-icon">✨</span>
                 <span class="site-name">ChatGPT</span>
                 <span class="site-owner" data-site-owner="chatgpt">OpenAI</span>
+                <span class="site-perm-badge" data-site-perm="chatgpt" data-granted="false">未授权</span>
                 <a class="site-open" href="https://chatgpt.com/" target="_blank" rel="noreferrer" title="打开 ChatGPT">↗</a>
               </label>
               <label class="site-row">
@@ -379,6 +434,7 @@
                 <span class="site-icon">✦</span>
                 <span class="site-name">Gemini</span>
                 <span class="site-owner" data-site-owner="gemini">Google</span>
+                <span class="site-perm-badge" data-site-perm="gemini" data-granted="false">未授权</span>
                 <a class="site-open" href="https://gemini.google.com/" target="_blank" rel="noreferrer" title="打开 Gemini">↗</a>
               </label>
               <label class="site-row">
@@ -389,6 +445,7 @@
                 <span class="site-icon">豆</span>
                 <span class="site-name">豆包</span>
                 <span class="site-owner" data-site-owner="doubao">字节跳动</span>
+                <span class="site-perm-badge" data-site-perm="doubao" data-granted="false">未授权</span>
                 <a class="site-open" href="https://www.doubao.com/chat/" target="_blank" rel="noreferrer" title="打开豆包">↗</a>
               </label>
               <label class="site-row">
@@ -399,6 +456,7 @@
                 <span class="site-icon">DS</span>
                 <span class="site-name">DeepSeek</span>
                 <span class="site-owner" data-site-owner="deepseek">深度求索</span>
+                <span class="site-perm-badge" data-site-perm="deepseek" data-granted="false">未授权</span>
                 <a class="site-open" href="https://chat.deepseek.com/" target="_blank" rel="noreferrer" title="打开 DeepSeek">↗</a>
               </label>
               <label class="site-row">
@@ -409,6 +467,7 @@
                 <span class="site-icon">✺</span>
                 <span class="site-name">Claude</span>
                 <span class="site-owner" data-site-owner="claude">Anthropic</span>
+                <span class="site-perm-badge" data-site-perm="claude" data-granted="false">未授权</span>
                 <a class="site-open" href="https://claude.ai/" target="_blank" rel="noreferrer" title="打开 Claude">↗</a>
               </label>
             </div>
