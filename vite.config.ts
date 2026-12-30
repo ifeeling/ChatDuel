@@ -1,9 +1,15 @@
 import { execFileSync } from 'node:child_process'
-import { defineConfig } from 'vite'
+import { copyFileSync, mkdirSync } from 'node:fs'
+import { basename, dirname, resolve } from 'node:path'
+import { build as viteBuild, defineConfig, type Plugin } from 'vite'
 import { crx } from '@crxjs/vite-plugin'
-import { resolve } from 'path'
 import manifest from './manifest.json' with { type: 'json' }
 import { formatLocalVersionName } from './src/lib/build-version'
+import {
+  ALL_DYNAMIC_SCRIPT_SPECS,
+  NATIVE_COMPOSER_CSS_DIST,
+  NATIVE_COMPOSER_CSS_SRC,
+} from './src/lib/platform-permissions'
 
 // 仅本地开发构建需要连本地后端;商店正式构建(默认 production mode)不带这条权限。
 const DEV_HOST_PERMISSION = 'http://127.0.0.1:3001/*'
@@ -24,6 +30,52 @@ function readGitBuildMeta(): { commitShort: string | null; isDirty: boolean } {
     }
   } catch {
     return { commitShort: null, isDirty: false }
+  }
+}
+
+/**
+ * 动态注册脚本无法走 @crxjs/vite-plugin 的静态 content_scripts 管线（否则会生成
+ * ESM loader 并暴露 web_accessible_resources）。在主包完成后逐个打成自包含 IIFE
+ * 落到 dist/content-scripts/*.js，同时复制 native-composer.css。
+ */
+function buildDynamicContentScriptsPlugin(rootDir: string): Plugin {
+  return {
+    name: 'chatduel-build-dynamic-content-scripts',
+    apply: 'build',
+    async closeBundle() {
+      const cssDest = resolve(rootDir, 'dist', NATIVE_COMPOSER_CSS_DIST)
+      mkdirSync(dirname(cssDest), { recursive: true })
+      copyFileSync(resolve(rootDir, NATIVE_COMPOSER_CSS_SRC), cssDest)
+
+      for (const spec of ALL_DYNAMIC_SCRIPT_SPECS) {
+        const outDir = resolve(rootDir, 'dist', dirname(spec.distJs))
+        mkdirSync(outDir, { recursive: true })
+        await viteBuild({
+          configFile: false,
+          publicDir: false,
+          root: rootDir,
+          resolve: {
+            preserveSymlinks: true,
+          },
+          logLevel: 'warn',
+          build: {
+            outDir,
+            emptyOutDir: false,
+            copyPublicDir: false,
+            sourcemap: false,
+            minify: 'esbuild',
+            rollupOptions: {
+              input: resolve(rootDir, spec.srcEntry),
+              output: {
+                format: 'iife',
+                inlineDynamicImports: true,
+                entryFileNames: basename(spec.distJs),
+              },
+            },
+          },
+        })
+      }
+    },
   }
 }
 
@@ -55,18 +107,15 @@ export default defineConfig(({ mode }) => {
     resolve: {
       preserveSymlinks: true,
     },
-    plugins: [crx({ manifest: buildManifest })],
+    plugins: [
+      crx({ manifest: buildManifest }),
+      buildDynamicContentScriptsPlugin(import.meta.dirname),
+    ],
     build: {
       rollupOptions: {
         input: {
           chat: resolve(import.meta.dirname, 'src/chat/chat.html'),
           'service-worker': resolve(import.meta.dirname, 'src/background/service-worker.ts'),
-          'content-chatgpt': resolve(import.meta.dirname, 'src/content-scripts/chatgpt-content.ts'),
-          'content-chatgpt-page': resolve(import.meta.dirname, 'src/content-scripts/chatgpt-page-world.ts'),
-          'content-gemini': resolve(import.meta.dirname, 'src/content-scripts/gemini-content.ts'),
-          'content-doubao': resolve(import.meta.dirname, 'src/content-scripts/doubao-content.ts'),
-          'content-deepseek': resolve(import.meta.dirname, 'src/content-scripts/deepseek-content.ts'),
-          'content-claude': resolve(import.meta.dirname, 'src/content-scripts/claude-content.ts'),
         },
       },
     },

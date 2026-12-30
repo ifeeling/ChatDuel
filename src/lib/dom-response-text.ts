@@ -476,7 +476,7 @@ const THINKING_NODE_SELECTOR = [
 // 标题来用（用户明确要求"说明推理过程"时），删掉它虽然只丢一个标题词、不算严重，
 // 但也没有证据证明它真的是哪个平台的思考折叠触发词，保留只有下行风险没有上行收益。
 // 只匹配短文本，避免误删恰好以类似词开头的正式回答长段落。
-const THINKING_LABEL_RE = /^(Thought for\s+\d|Thinking\b|已深度思考|已思考|已完成思考|深度思考|正在思考|思考中)/i
+const THINKING_LABEL_RE = /^(Thought for\s+\d|Thinking\b|已深度思考|已思考|已完成思考|思考已完成|已经完成思考|深度思考|正在思考|思考中)/i
 const THINKING_LABEL_MAX_LENGTH = 80
 
 function isThinkingLabelNode(el: HTMLElement): boolean {

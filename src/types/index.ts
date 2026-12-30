@@ -1,4 +1,4 @@
-export type AIPlatform = 'chatgpt' | 'gemini' | 'doubao' | 'deepseek' | 'claude'
+export type AIPlatform = 'chatgpt' | 'gemini' | 'doubao' | 'deepseek' | 'claude' | 'kimi'
 
 export type StreamStatus =
   | 'idle'

@@ -3,7 +3,7 @@
 // 通信架构:
 //   - 父页 (chat.html) ↔ Service Worker:enable-embed-rules / disable-embed-rules
 //   - 父页 (chat.html) ↔ iframe 子 frame:window.postMessage 直连(不走 SW)
-//   - iframe 子 frame ↔ 官方页面:content script(由 manifest content_scripts 注入)
+//   - iframe 子 frame ↔ 官方页面:content script(由 chrome.scripting 按授权动态注入)
 //
 // 关键约定:所有跨窗口消息都带 `source` 字段,父页消息用 'aichatroom-parent',
 // 子 frame 消息用 'aichatroom-content',防止被官方页面自身的 postMessage 干扰。
@@ -55,7 +55,12 @@ import {
   type UserPromptTemplates,
   type UserSettings,
 } from '../lib/user-settings'
-import { t, type UserLanguage } from '../lib/i18n'
+import { getPlatformDisplayName, t, type UserLanguage } from '../lib/i18n'
+import {
+  getAllPlatformPermissions,
+  hasPlatformPermission,
+  requestPlatformPermissionsSync,
+} from '../lib/platform-permissions'
 import { getSendButtonState } from '../lib/send-button-state'
 import {
   PendingQuestionQueue,
@@ -158,6 +163,9 @@ const sendButtonLabel = $<HTMLSpanElement>('#send-button-label')
 const pendingQuestionQueueEl = $<HTMLElement>('#pending-question-queue')
 const btnStopWaiting = $<HTMLButtonElement>('#btn-stop-waiting')
 const panelsContainer = $<HTMLElement>('.panels')
+const permissionBanner = document.querySelector<HTMLElement>('#permission-banner')
+const permissionBannerCopy = document.querySelector<HTMLSpanElement>('#permission-banner-copy')
+const btnGrantMissingPermissions = document.querySelector<HTMLButtonElement>('#btn-grant-missing-permissions')
 const panelExpandBanner = $<HTMLDivElement>('#panel-expand-banner')
 const panelExpandBannerCopy = $<HTMLSpanElement>('#panel-expand-banner-copy')
 const btnPanelExpandRestore = $<HTMLButtonElement>('#btn-panel-expand-restore')
@@ -260,6 +268,150 @@ const transferTargetList = $<HTMLDivElement>('#transfer-target-list')
 const transferSelected = $<HTMLDivElement>('#transfer-selected')
 const transferPreview = $<HTMLDivElement>('#transfer-preview')
 
+// ---------- 站点按需授权状态 ----------
+let platformPermissions: Record<AIPlatform, boolean> = Object.fromEntries(
+  SUPPORTED_PLATFORMS.map((platform) => [platform, false]),
+) as Record<AIPlatform, boolean>
+const inPagePermissionGrantsInFlight = new Set<AIPlatform>()
+
+function isPlatformAuthorized(platform: AIPlatform): boolean {
+  return platformPermissions[platform] === true
+}
+
+function getUnauthorizedActivePlatforms(): AIPlatform[] {
+  return activePlatforms().filter((platform) => !isPlatformAuthorized(platform))
+}
+
+function platformLabel(platform: AIPlatform, language: UserLanguage = userSettings.language): string {
+  return getPlatformDisplayName(language, platform, getPlatformMeta(platform)?.label ?? platform)
+}
+
+function formatPlatformLabels(platforms: readonly AIPlatform[]): string {
+  const sep = userSettings.language === 'zh-CN' ? '、' : ', '
+  return platforms.map((platform) => platformLabel(platform)).join(sep)
+}
+
+function renderPermissionBanner() {
+  if (!permissionBanner || !permissionBannerCopy || !btnGrantMissingPermissions) return
+  const missing = getUnauthorizedActivePlatforms()
+  if (missing.length === 0) {
+    permissionBanner.hidden = true
+    return
+  }
+  const labels = formatPlatformLabels(missing)
+  permissionBannerCopy.textContent = missing.length === 1
+    ? uiText('permission.banner.single', { labels })
+    : uiText('permission.banner.multiple', { labels, count: missing.length })
+  btnGrantMissingPermissions.textContent = t(userSettings.language, 'permission.banner.grantAll')
+  permissionBanner.hidden = false
+}
+
+function renderPanelAuthOverlay(platform: AIPlatform) {
+  const overlay = document.querySelector<HTMLElement>(`.panel-auth-overlay[data-platform="${platform}"]`)
+  if (!overlay) return
+  const label = platformLabel(platform)
+  const titleEl = overlay.querySelector<HTMLElement>('.panel-auth-title')
+  const descEl = overlay.querySelector<HTMLElement>('.panel-auth-desc')
+  const btnEl = overlay.querySelector<HTMLButtonElement>('.panel-auth-grant-btn')
+  if (titleEl) titleEl.textContent = uiText('permission.overlay.title', { label })
+  if (descEl) descEl.textContent = uiText('permission.overlay.desc', { label })
+  if (btnEl) btnEl.textContent = t(userSettings.language, 'permission.overlay.grantButton')
+  const shouldShow = !!userSettings.enabledPlatforms[platform] && !isPlatformAuthorized(platform)
+  overlay.hidden = !shouldShow
+}
+
+function renderSitePermissionBadges() {
+  document.querySelectorAll<HTMLElement>('.site-perm-badge[data-site-perm]').forEach((badge) => {
+    const platform = badge.dataset.sitePerm as AIPlatform | undefined
+    if (!platform) return
+    const granted = isPlatformAuthorized(platform)
+    badge.dataset.granted = granted ? 'true' : 'false'
+    badge.textContent = t(userSettings.language, granted ? 'permission.badge.granted' : 'permission.badge.ungranted')
+    const badgeTitle = t(userSettings.language, granted ? 'permission.badge.grantedTitle' : 'permission.badge.ungrantedTitle')
+    badge.title = badgeTitle
+    badge.setAttribute('aria-label', badgeTitle)
+  })
+}
+
+function renderAllPermissionUi() {
+  renderPermissionBanner()
+  for (const platform of SUPPORTED_PLATFORMS) renderPanelAuthOverlay(platform)
+  renderSitePermissionBadges()
+}
+
+async function syncPlatformPermissionsCache(): Promise<Record<AIPlatform, boolean>> {
+  platformPermissions = await getAllPlatformPermissions(SUPPORTED_PLATFORMS)
+  renderAllPermissionUi()
+  return platformPermissions
+}
+
+/**
+ * 同步发起权限申请（零前置 await 保住 MV3 user gesture），
+ * 返回后再异步同步后台动态脚本/DNR 并加载对应面板。
+ */
+function requestPlatformsAndApply(
+  platforms: readonly AIPlatform[],
+  options: {
+    onGranted?: () => void | Promise<void>
+    onDenied?: () => void | Promise<void>
+    deniedMessageKey?: string
+    refreshPanels?: boolean
+    silentGrantedToast?: boolean
+  } = {},
+): Promise<boolean> {
+  const missing = [...new Set(platforms)].filter((platform) => !isPlatformAuthorized(platform))
+  if (missing.length === 0) {
+    return Promise.resolve()
+      .then(() => options.onGranted?.())
+      .then(() => true)
+  }
+
+  for (const platform of missing) inPagePermissionGrantsInFlight.add(platform)
+  const requestPromise = requestPlatformPermissionsSync(missing)
+
+  return requestPromise.then(async (granted) => {
+    try {
+      if (!granted) {
+        if (options.deniedMessageKey !== '') {
+          showToast(
+            uiText(options.deniedMessageKey ?? 'permission.toast.denied', {
+              labels: formatPlatformLabels(missing),
+            }),
+            'warn',
+            3500,
+          )
+        }
+        await options.onDenied?.()
+        return false
+      }
+      await syncPlatformPermissionsCache()
+      try {
+        await ensureEmbedRulesEnabled()
+      } catch (e) {
+        console.error('[AIChatRoom chat] ensureEmbedRulesEnabled after grant failed', e)
+      }
+      if (!options.silentGrantedToast) {
+        showToast(
+          uiText('permission.toast.granted', { labels: formatPlatformLabels(missing) }),
+          'success',
+          2200,
+        )
+      }
+      await options.onGranted?.()
+      if (options.refreshPanels !== false) {
+        await Promise.all(
+          missing
+            .filter((platform) => userSettings.enabledPlatforms[platform])
+            .map((platform) => refreshSinglePlatformStatus(platform)),
+        )
+      }
+      return true
+    } finally {
+      for (const platform of missing) inPagePermissionGrantsInFlight.delete(platform)
+    }
+  })
+}
+
 // ---------- 状态 ----------
 let userSettings: UserSettings = DEFAULT_USER_SETTINGS
 let promptOptimizationConfig: PromptOptimizationClientConfig | undefined
@@ -356,7 +508,7 @@ const panelExpandController = createPanelExpandController({
   bannerCopyEl: panelExpandBannerCopy,
   bannerRestoreBtn: btnPanelExpandRestore,
   getActivePlatforms: activePlatforms,
-  getPlatformLabel: (platform) => getPlatformMeta(platform)?.label ?? platform,
+  getPlatformLabel: (platform) => platformLabel(platform),
   getText: () => ({
     expandTitle: t(userSettings.language, 'panel.expandTitle'),
     restoreTitle: t(userSettings.language, 'panel.restoreTitle'),
@@ -466,6 +618,18 @@ function applyStaticUiLanguage(language: UserLanguage) {
     const platform = owner.dataset.siteOwner
     if (platform) owner.textContent = t(language, `site.owner.${platform}`)
   })
+  document.querySelectorAll<HTMLElement>('[data-site-name]').forEach((nameEl) => {
+    const platform = nameEl.dataset.siteName as AIPlatform | undefined
+    if (platform) nameEl.textContent = platformLabel(platform, language)
+  })
+  document.querySelectorAll<HTMLElement>('.panel[data-platform]').forEach((panel) => {
+    const platform = panel.dataset.platform as AIPlatform | undefined
+    const titleEl = panel.querySelector<HTMLElement>('.panel-title')
+    if (platform && titleEl) titleEl.textContent = platformLabel(platform, language)
+    if (platform && userSettings.enabledPlatforms[platform] && !isPlatformAuthorized(platform)) {
+      setStatus(platform, 'warn', t(language, 'panel.status.unauthorized'))
+    }
+  })
   document.querySelectorAll<HTMLElement>('[data-site-note]').forEach((note) => {
     const key = note.dataset.siteNote
     if (key) note.textContent = t(language, `site.note.${key}`)
@@ -526,6 +690,7 @@ function applyStaticUiLanguage(language: UserLanguage) {
     btn.removeAttribute('title')
   })
   panelExpandController.sync()
+  renderAllPermissionUi()
   renderChangelog(language)
   renderHelpContent(language)
 }
@@ -754,10 +919,10 @@ function renderQueue() {
       emptyContent: t(userSettings.language, 'queue.emptyContent'),
       attachmentsTooLarge: t(userSettings.language, 'queue.attachmentsTooLarge'),
     },
-    platformLabel: (platform) => getPlatformMeta(platform)?.label ?? platform,
+    platformLabel: (platform) => platformLabel(platform),
     editablePlatforms: platformsWithCapability('supportsText').map((platform) => ({
       key: platform,
-      label: getPlatformMeta(platform)?.label ?? platform,
+      label: platformLabel(platform),
     })),
     canStop: currentSendLock?.status === 'waiting'
       && currentSendLock.phase === 'waiting-response',
@@ -933,6 +1098,12 @@ const platformCommunication = createPlatformCommunication({
   supportsEmbed: (platform) => getPlatformCapabilities(platform).supportsEmbed,
   ensureEmbedRules: ensureEmbedRulesEnabled,
   reload: (platform) => {
+    if (!isPlatformAuthorized(platform)) {
+      panelIframe(platform).src = 'about:blank'
+      renderPanelAuthOverlay(platform)
+      setStatus(platform, 'warn', t(userSettings.language, 'panel.status.unauthorized'))
+      return
+    }
     panelIframe(platform).src = platformUrl(platform)
   },
   sendRuntimeMessage: (message) => chrome.runtime.sendMessage(message),
@@ -989,7 +1160,7 @@ const questionSendCoordinator = createQuestionSendCoordinator({
   isDiagnosticEnabled: () => userSettings.diagnosticEnabled,
   isPlatformEnabled: (platform) => !!userSettings.enabledPlatforms[platform],
   supportsEmbed: (platform) => getPlatformCapabilities(platform).supportsEmbed,
-  getPlatformLabel: (platform) => getPlatformMeta(platform)?.label ?? platform,
+  getPlatformLabel: (platform) => platformLabel(platform),
   getRiskFindingLabel: (type) => t(userSettings.language, RISK_FINDING_LABEL_KEYS[type]),
   getPlatformOrder: () => userSettings.platformOrder,
   compactConversationTitle: (title) => compactText(title, 90),
@@ -1121,6 +1292,7 @@ function applyUserSettings(
   btnSummary.disabled = platformsWithCapability('supportsText').length < 2
     || summaryTaskRunner.isRunning()
   renderChips()
+  renderAllPermissionUi()
   updatePromptOptimizationButtonState()
 }
 
@@ -1334,6 +1506,7 @@ let healthCheckRunning = false
 let healthCheckFixing = false
 
 function healthCheckDetailMessage(result: PlatformHealthCheckResult): string | null {
+  if (result.permission.status === 'fail') return t(userSettings.language, 'healthCheck.permission.fail')
   if (result.frame.status === 'fail') return t(userSettings.language, 'healthCheck.frame.fail')
   if (result.ping.status === 'fail') return t(userSettings.language, 'healthCheck.ping.fail')
   if (result.login.status === 'fail') return result.login.errorMessage || t(userSettings.language, 'healthCheck.login.fail')
@@ -1341,7 +1514,10 @@ function healthCheckDetailMessage(result: PlatformHealthCheckResult): string | n
   return null
 }
 
-function buildHealthCheckDot(check: 'frame' | 'ping' | 'login', status: HealthCheckStatus): HTMLElement {
+function buildHealthCheckDot(
+  check: 'permission' | 'frame' | 'ping' | 'login',
+  status: HealthCheckStatus,
+): HTMLElement {
   const dot = document.createElement('span')
   dot.className = 'health-check-dot'
   dot.dataset.status = status
@@ -1362,13 +1538,14 @@ function buildHealthCheckRow(result: PlatformHealthCheckResult): HTMLElement {
   icon.textContent = meta?.icon ?? ''
   const name = document.createElement('span')
   name.className = 'site-name'
-  name.textContent = meta?.label ?? result.platform
+  name.textContent = platformLabel(result.platform)
   head.append(icon, name)
   row.appendChild(head)
 
   const checks = document.createElement('div')
   checks.className = 'health-check-checks'
   checks.append(
+    buildHealthCheckDot('permission', result.permission.status),
     buildHealthCheckDot('frame', result.frame.status),
     buildHealthCheckDot('ping', result.ping.status),
     buildHealthCheckDot('login', result.login.status),
@@ -1385,6 +1562,18 @@ function buildHealthCheckRow(result: PlatformHealthCheckResult): HTMLElement {
 
   const actions = document.createElement('div')
   actions.className = 'health-check-row-actions'
+  if (result.permission.status === 'fail') {
+    const grantBtn = document.createElement('button')
+    grantBtn.type = 'button'
+    grantBtn.className = 'settings-secondary'
+    grantBtn.textContent = t(userSettings.language, 'healthCheck.action.grant')
+    grantBtn.addEventListener('click', () => {
+      void requestPlatformsAndApply([result.platform], {
+        onGranted: () => runHealthCheck(),
+      })
+    })
+    actions.appendChild(grantBtn)
+  }
   if (isAutoFixable(result)) {
     const reloadBtn = document.createElement('button')
     reloadBtn.type = 'button'
@@ -1414,6 +1603,7 @@ function renderHealthCheckResults(results: PlatformHealthCheckResult[]) {
 }
 
 async function fixPlatformFrame(platform: AIPlatform) {
+  if (!isPlatformAuthorized(platform)) return
   platformCommunication.reloadFrame(platform)
   await platformCommunication.prepare(platform)
   await runHealthCheck()
@@ -1431,7 +1621,11 @@ async function runHealthCheck() {
   btnHealthCheckRun.disabled = true
   btnHealthCheckRun.textContent = t(userSettings.language, 'settings.healthCheckRunning')
   try {
-    lastHealthCheckResults = await checkAllPlatformsHealth(platforms, { communication: platformCommunication })
+    await syncPlatformPermissionsCache()
+    lastHealthCheckResults = await checkAllPlatformsHealth(platforms, {
+      communication: platformCommunication,
+      hasPermission: (platform) => hasPlatformPermission(platform),
+    })
     renderHealthCheckResults(lastHealthCheckResults)
   } finally {
     healthCheckRunning = false
@@ -1442,7 +1636,9 @@ async function runHealthCheck() {
 
 async function fixAllAutoFixable() {
   if (healthCheckFixing) return
-  const fixable = lastHealthCheckResults.filter(isAutoFixable)
+  const fixable = lastHealthCheckResults.filter(
+    (result) => isAutoFixable(result) && isPlatformAuthorized(result.platform),
+  )
   if (fixable.length === 0) {
     showToast(t(userSettings.language, 'healthCheck.noneFixable'), 'info')
     return
@@ -1470,7 +1666,9 @@ function reportHealthCheckFailure(error: unknown) {
 function openSettings(initialTab?: string) {
   if (settingsOverlay.hidden) {
     renderSettingsForm()
+    renderSitePermissionBadges()
     settingsOverlay.hidden = false
+    void syncPlatformPermissionsCache()
     void loadDiagnosticSummary()
   }
   if (initialTab) selectSettingsTab(initialTab)
@@ -1583,7 +1781,7 @@ async function initializeSettings() {
   }
 }
 
-async function onSaveSettings() {
+function onSaveSettings() {
   const enabledPlatforms = Object.fromEntries(
     allPlatforms().map((platform) => [platform, false]),
   ) as Record<AIPlatform, boolean>
@@ -1603,6 +1801,19 @@ async function onSaveSettings() {
     return
   }
 
+  const unauthorizedSelected = selectedPlatforms.filter((platform) => !isPlatformAuthorized(platform))
+  if (unauthorizedSelected.length > 0) {
+    // 必须在点击同步栈内直接触发权限申请，避免前置 await 丢失 user gesture。
+    void requestPlatformsAndApply(unauthorizedSelected, {
+      refreshPanels: false,
+      onGranted: () => commitSaveSettings(enabledPlatforms),
+    })
+    return
+  }
+  void commitSaveSettings(enabledPlatforms)
+}
+
+async function commitSaveSettings(enabledPlatforms: Record<AIPlatform, boolean>) {
   syncCurrentPromptDraft()
   const next: UserSettings = {
     enabledPlatforms,
@@ -1708,6 +1919,7 @@ async function ensureEmbedRulesEnabled(): Promise<void> {
 }
 
 async function bootstrap() {
+  await syncPlatformPermissionsCache()
   try {
     await ensureEmbedRulesEnabled()
     console.log('[AIChatRoom chat] embed rules enabled')
@@ -1725,6 +1937,15 @@ async function refreshSinglePlatformStatus(p: AIPlatform): Promise<boolean> {
     iframe.src = 'about:blank'
     return false
   }
+  if (!isPlatformAuthorized(p)) {
+    platformCommunication.markNotReady(p)
+    const iframe = panelIframe(p)
+    iframe.src = 'about:blank'
+    renderPanelAuthOverlay(p)
+    setStatus(p, 'warn', t(userSettings.language, 'panel.status.unauthorized'))
+    return false
+  }
+  renderPanelAuthOverlay(p)
   setStatus(p, 'warn', t(userSettings.language, 'panel.status.checking'))
   const iframe = panelIframe(p)
   if (iframe.src === 'about:blank' || !iframe.src) {
@@ -1765,6 +1986,13 @@ async function refreshSinglePlatformStatus(p: AIPlatform): Promise<boolean> {
 
 async function reconnectSinglePlatform(p: AIPlatform): Promise<void> {
   if (!getPlatformCapabilities(p).supportsEmbed) return
+  if (!isPlatformAuthorized(p)) {
+    platformCommunication.markNotReady(p)
+    panelIframe(p).src = 'about:blank'
+    renderPanelAuthOverlay(p)
+    setStatus(p, 'warn', t(userSettings.language, 'panel.status.unauthorized'))
+    return
+  }
   setStatus(p, 'warn', t(userSettings.language, 'panel.status.checking'))
   platformCommunication.reloadFrame(p)
   await refreshSinglePlatformStatus(p)
@@ -1824,11 +2052,29 @@ async function onSend() {
   }
   // @ 目标解析是页面纯界面动作；门禁、空内容拦截的顺序与分支
   // 全部由协调器按原页面顺序判断，页面只把拒绝原因翻译成既有提示。
-  const targets = resolveComposerTargets(inputEl.value.trim())
+  const rawTargets = resolveComposerTargets(inputEl.value.trim())
+  const hasComposerContent = inputEl.value.trim().length > 0 || !!pendingAttachment
+  const authorizedTargets = rawTargets.filter((platform) => isPlatformAuthorized(platform))
+  const unauthorizedTargets = rawTargets.filter((platform) => !isPlatformAuthorized(platform))
+  if (hasComposerContent && rawTargets.length > 0 && authorizedTargets.length === 0) {
+    showToast(
+      uiText('permission.toast.sendBlockedAll', { labels: formatPlatformLabels(unauthorizedTargets) }),
+      'warn',
+      5000,
+    )
+    return
+  }
+  if (hasComposerContent && unauthorizedTargets.length > 0) {
+    showToast(
+      uiText('permission.toast.sendSkippedPartial', { labels: formatPlatformLabels(unauthorizedTargets) }),
+      'warn',
+      4000,
+    )
+  }
   const outcome = await questionSendCoordinator.submitFromComposer({
     // 传入输入框原值：入队路径逐字保存，立即发送路径由协调器内部 trim 后投递。
     text: inputEl.value,
-    targets,
+    targets: authorizedTargets,
     attachment: pendingAttachment,
   })
   if (outcome.kind !== 'rejected') return
@@ -1924,7 +2170,7 @@ function renderChips() {
     icon.className = 'at-chip-icon'
     icon.textContent = meta.icon
     const label = document.createElement('span')
-    label.textContent = `@${meta.label}`
+    label.textContent = `@${platformLabel(p)}`
     const remove = document.createElement('span')
     remove.className = 'at-chip-remove'
     remove.title = t(userSettings.language, 'at.remove')
@@ -1976,7 +2222,7 @@ function renderAtPopup() {
     item.innerHTML =
       `<span class="at-popup-key">${key ?? ' '}</span>` +
       `<span class="at-popup-icon">${meta.icon}</span>` +
-      `<span class="at-popup-label">${meta.label}</span>`
+      `<span class="at-popup-label">${platformLabel(meta.key)}</span>`
     item.addEventListener('mouseenter', () => {
       atPopupIndex = idx
       updateAtPopupActive()
@@ -2113,7 +2359,7 @@ const MAX_TRANSFER_LENGTH = 50_000
  */
 async function onTransfer(sourceKey: AIPlatform) {
   if (!getPlatformCapabilities(sourceKey).supportsLastResponse) {
-    showToast(uiText('transfer.unsupportedSource', { sourceLabel: getPlatformMeta(sourceKey)?.label ?? sourceKey }), 'warn')
+    showToast(uiText('transfer.unsupportedSource', { sourceLabel: platformLabel(sourceKey) }), 'warn')
     return
   }
 
@@ -2149,7 +2395,7 @@ function renderTransferTargets(sourceKey: AIPlatform, candidates: AIPlatform[]) 
     checkbox.checked = index === 0
 
     const text = document.createElement('span')
-    text.textContent = meta?.label ?? platform
+    text.textContent = platformLabel(platform)
 
     item.append(checkbox, text)
     transferTargetList.appendChild(item)
@@ -2163,7 +2409,7 @@ function selectedTransferTargets(): AIPlatform[] {
 
 function formatTransferTargetLabels(targets: AIPlatform[]): string {
   return targets
-    .map((target) => getPlatformMeta(target)?.label ?? target)
+    .map((target) => platformLabel(target))
     .join(userSettings.language === 'zh-CN' ? '、' : ', ')
 }
 
@@ -2175,7 +2421,7 @@ async function executeTransferToTargets(sourceKey: AIPlatform, targetKeys: AIPla
 
 async function openTransferDialog(sourceKey: AIPlatform, candidates: AIPlatform[]) {
   transferSourcePlatform = sourceKey
-  const sourceLabel = getPlatformMeta(sourceKey)?.label ?? sourceKey
+  const sourceLabel = platformLabel(sourceKey)
   transferTitle.textContent = uiText('transfer.dialogTitle', { sourceLabel })
   transferOverlay.hidden = false
   transferList.innerHTML = ''
@@ -2266,7 +2512,7 @@ function updateTransferSelectedCount() {
 function renderTransferPreview() {
   transferPreview.innerHTML = ''
   const sourceKey = transferSourcePlatform
-  const sourceLabel = sourceKey ? getPlatformMeta(sourceKey)?.label ?? sourceKey : t(userSettings.language, 'transfer.title')
+  const sourceLabel = sourceKey ? platformLabel(sourceKey) : t(userSettings.language, 'transfer.title')
   const selected = selectedTransferSourceOptions()
   if (selected.length === 0) {
     const empty = document.createElement('div')
@@ -2303,7 +2549,7 @@ async function onSendTransferSelection() {
     showToast(uiText('transfer.needSelection'), 'warn')
     return
   }
-  const sourceLabel = getPlatformMeta(transferSourcePlatform)?.label ?? transferSourcePlatform
+  const sourceLabel = platformLabel(transferSourcePlatform)
   const content = buildTransferContent(selected, sourceLabel)
   const source = transferSourcePlatform
   closeTransferDialog()
@@ -2368,13 +2614,13 @@ async function executeTransfer(sourceKey: AIPlatform, targetKey: AIPlatform, sel
     }
 
     // 5. 渲染模板
-    const fromLabel = getPlatformMeta(sourceKey)?.label ?? sourceKey
+    const fromLabel = platformLabel(sourceKey)
     const prompt = renderTemplate(userSettings.promptTemplates.transfer, { fromLabel, content: finalContent })
 
     // 6. 发送到目标
     showToast(uiText('transfer.sendingToast', {
       fromLabel,
-      targetLabel: getPlatformMeta(targetKey)?.label ?? targetKey,
+      targetLabel: platformLabel(targetKey),
     }), 'info', 2000)
     void platformCommunication.writeAndSend(targetKey, { text: prompt })
   } catch (e) {
@@ -2420,7 +2666,7 @@ function responseLabel(response?: SessionResponse): string {
 
 function summarizeSessionTargetsForUi(session: Session): string {
   return session.targetPlatforms
-    .map((platform) => `${getPlatformMeta(platform)?.label ?? platform} ${responseLabel(session.responses[platform])}`)
+    .map((platform) => `${platformLabel(platform)} ${responseLabel(session.responses[platform])}`)
     .join(' / ')
 }
 
@@ -2589,7 +2835,7 @@ function appendHistoryResponseColumns(session: Session) {
   const wrapper = document.createElement('div')
   wrapper.className = 'history-response-columns'
   for (const platform of session.targetPlatforms) {
-    const label = getPlatformMeta(platform)?.label ?? platform
+    const label = platformLabel(platform)
     const response = session.responses[platform]
     const text = response?.status === 'captured' && response.text.trim()
       ? formatCapturedMarkdownText(normalizeCapturedResponse(platform, response.text))
@@ -2619,7 +2865,7 @@ function summaryStatusLabel(status: SessionSummary['status']): string {
 
 // 正常历史只显示当前状态与重试次数（AC11）；逐次尝试明细保留在诊断里，不在这里展示。
 function formatSummaryHistoryInfo(summary: SessionSummary): string {
-  const targetLabel = getPlatformMeta(summary.target)?.label ?? summary.target
+  const targetLabel = platformLabel(summary.target)
   const modeLabel = summaryModeLabelText(summary.mode)
   const sourceCount = summary.sourceSessionIds.length
   return [
@@ -2738,7 +2984,7 @@ function closeHistory() {
 
 function conversationPlatformLabels(entry: ConversationEntry): string {
   return entry.enabledPlatforms
-    .map((platform) => getPlatformMeta(platform)?.label ?? platform)
+    .map((platform) => platformLabel(platform))
     .join(' / ')
 }
 
@@ -2792,7 +3038,7 @@ function renderConversationList() {
     })
 
     item.append(main, time, renameBtn, deleteBtn)
-    item.addEventListener('click', () => void restoreConversation(entry))
+    item.addEventListener('click', () => requestRestoreConversation(entry))
     conversationList.appendChild(item)
   }
 }
@@ -2828,6 +3074,21 @@ function conversationRestoreOrder(entry: ConversationEntry): AIPlatform[] {
   return result
 }
 
+function requestRestoreConversation(entry: ConversationEntry) {
+  const missing = entry.enabledPlatforms.filter(
+    (platform) => allPlatforms().includes(platform) && !isPlatformAuthorized(platform),
+  )
+  if (missing.length > 0) {
+    void requestPlatformsAndApply(missing, {
+      refreshPanels: false,
+      deniedMessageKey: 'permission.toast.needGrantForRestore',
+      onGranted: () => restoreConversation(entry),
+    })
+    return
+  }
+  void restoreConversation(entry)
+}
+
 async function restoreConversation(entry: ConversationEntry) {
   const enabledPlatforms = Object.fromEntries(
     allPlatforms().map((platform) => [platform, entry.enabledPlatforms.includes(platform)]),
@@ -2843,6 +3104,7 @@ async function restoreConversation(entry: ConversationEntry) {
 
   for (const [platform, url] of Object.entries(entry.platformUrls) as Array<[AIPlatform, string | undefined]>) {
     if (!url) continue
+    if (!isPlatformAuthorized(platform)) continue
     const panel = platformPanel(platform)
     if (!panel) continue
 
@@ -2887,7 +3149,7 @@ function renderSummaryTargets() {
   for (const platform of platformsWithCapability('supportsText')) {
     const option = document.createElement('option')
     option.value = platform
-    option.textContent = getPlatformMeta(platform)?.label ?? platform
+    option.textContent = platformLabel(platform)
     summaryTargetSelect.appendChild(option)
   }
   const preferred = pickSummaryTarget()
@@ -2988,7 +3250,7 @@ function renderSummarySourceOptions() {
       renderSummaryPreview()
     })
     const text = document.createElement('span')
-    text.textContent = getPlatformMeta(platform)?.label ?? platform
+    text.textContent = platformLabel(platform)
     label.append(input, text)
     summarySourceList.appendChild(label)
   }
@@ -3026,7 +3288,7 @@ function renderSummaryPreview() {
     }
     for (const platform of session.targetPlatforms) {
       if (!selectedSummaryPlatforms.has(platform)) continue
-      const label = getPlatformMeta(platform)?.label ?? platform
+      const label = platformLabel(platform)
       const response = session.responses[platform]
       const text = response?.status === 'captured' && response.text.trim()
         ? response.text
@@ -3110,6 +3372,14 @@ async function onGenerateSummary() {
     showToast(t(userSettings.language, 'summary.noTarget'), 'warn')
     return
   }
+  if (!isPlatformAuthorized(target)) {
+    showToast(
+      uiText('permission.toast.sendBlockedAll', { labels: formatPlatformLabels([target]) }),
+      'warn',
+      5000,
+    )
+    return
+  }
 
   const sessions = selectedSummarySessions()
   if (sessions.length === 0) {
@@ -3129,7 +3399,7 @@ async function onGenerateSummary() {
 
   const mode = summaryModeSelect.value as SummaryMode
   const prompt = buildSummaryPrompt(userSettings.promptTemplates[SUMMARY_MODE_TEMPLATE_KEYS[mode]], sessions, {
-    targetLabel: getPlatformMeta(target)?.label ?? target,
+    targetLabel: platformLabel(target),
     mode,
     modeLabel: summaryModeLabelText(mode),
     includedPlatforms,
@@ -3177,7 +3447,7 @@ async function onGenerateSummary() {
       },
       onSendConfirmed: () => {
         showToast(
-          uiText('summary.sent', { targetLabel: getPlatformMeta(target)?.label ?? target }),
+          uiText('summary.sent', { targetLabel: platformLabel(target) }),
           'success',
           1800,
         )
@@ -3405,7 +3675,7 @@ async function retrySummaryTask(summaryId: string) {
       ),
     onSendConfirmed: () => {
       showToast(
-        uiText('summary.sent', { targetLabel: getPlatformMeta(target)?.label ?? target }),
+        uiText('summary.sent', { targetLabel: platformLabel(target) }),
         'success',
         1800,
       )
@@ -3584,7 +3854,7 @@ function appendPanelMenuItem(platform: AIPlatform, active: boolean, statusText: 
   const icon = document.createElement('span')
   icon.textContent = meta?.icon ?? ''
   const label = document.createElement('span')
-  label.textContent = meta?.label ?? platform
+  label.textContent = platformLabel(platform)
   const status = document.createElement('span')
   status.className = 'switch-menu-status'
   status.textContent = statusText
@@ -3598,11 +3868,16 @@ function renderPanelSwitchMenu(source: AIPlatform) {
   panelSwitchMenu.dataset.mode = 'switch'
   panelSwitchMenu.dataset.sourcePlatform = source
   for (const platform of allPlatforms()) {
+    const statusLabel = userSettings.enabledPlatforms[platform]
+      ? t(userSettings.language, 'panelMenu.shown')
+      : isPlatformAuthorized(platform)
+        ? t(userSettings.language, 'panelMenu.hidden')
+        : t(userSettings.language, 'panelMenu.hiddenNeedGrant')
     appendPanelMenuItem(
       platform,
       platform === source,
-      userSettings.enabledPlatforms[platform] ? t(userSettings.language, 'panelMenu.shown') : t(userSettings.language, 'panelMenu.hidden'),
-      () => void onSwitchPanel(source, platform),
+      statusLabel,
+      () => onSwitchPanel(source, platform),
     )
   }
 }
@@ -3612,7 +3887,10 @@ function renderPanelAddMenu() {
   panelSwitchMenu.dataset.mode = 'add'
   const hiddenPlatforms = allPlatforms().filter((platform) => !userSettings.enabledPlatforms[platform])
   for (const platform of hiddenPlatforms) {
-    appendPanelMenuItem(platform, false, t(userSettings.language, 'panelMenu.add'), () => void onAddPanel(platform))
+    const statusLabel = isPlatformAuthorized(platform)
+      ? t(userSettings.language, 'panelMenu.add')
+      : t(userSettings.language, 'panelMenu.addNeedGrant')
+    appendPanelMenuItem(platform, false, statusLabel, () => onAddPanel(platform))
   }
   if (hiddenPlatforms.length === 0) {
     const empty = document.createElement('div')
@@ -3657,55 +3935,75 @@ async function savePanelSettings(
   }
 }
 
-async function onSwitchPanel(source: AIPlatform, target: AIPlatform) {
+function onSwitchPanel(source: AIPlatform, target: AIPlatform) {
   closePanelSwitchMenu()
   if (source === target) return
-  const enabledPlatforms = { ...userSettings.enabledPlatforms }
-  if (!enabledPlatforms[target]) {
-    enabledPlatforms[target] = true
-    enabledPlatforms[source] = false
-  }
-  const next: UserSettings = {
-    enabledPlatforms,
-    platformOrder: swapPlatformOrder(userSettings.platformOrder, source, target),
-    language: userSettings.language,
-    captureDebug: userSettings.captureDebug,
-    diagnosticEnabled: userSettings.diagnosticEnabled,
-    diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
-    promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
-    nativeComposerVisible: userSettings.nativeComposerVisible,
-    promptTemplates: userSettings.promptTemplates,
-    promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
+  const commit = () => {
+    const enabledPlatforms = { ...userSettings.enabledPlatforms }
+    if (!enabledPlatforms[target]) {
+      enabledPlatforms[target] = true
+      enabledPlatforms[source] = false
+    }
+    const next: UserSettings = {
+      enabledPlatforms,
+      platformOrder: swapPlatformOrder(userSettings.platformOrder, source, target),
+      language: userSettings.language,
+      captureDebug: userSettings.captureDebug,
+      diagnosticEnabled: userSettings.diagnosticEnabled,
+      diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
+      promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
+      nativeComposerVisible: userSettings.nativeComposerVisible,
+      promptTemplates: userSettings.promptTemplates,
+      promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
+    }
+    return savePanelSettings(
+      next,
+      t(userSettings.language, 'panelMenu.updated'),
+      t(userSettings.language, 'panelMenu.switchFailed'),
+      { keepExpandedTarget: { from: source, to: target } },
+    )
   }
 
-  await savePanelSettings(
-    next,
-    t(userSettings.language, 'panelMenu.updated'),
-    t(userSettings.language, 'panelMenu.switchFailed'),
-    { keepExpandedTarget: { from: source, to: target } },
-  )
+  if (!isPlatformAuthorized(target)) {
+    void requestPlatformsAndApply([target], {
+      refreshPanels: false,
+      onGranted: commit,
+    })
+    return
+  }
+  void commit()
 }
 
-async function onAddPanel(platform: AIPlatform) {
+function onAddPanel(platform: AIPlatform) {
   closePanelSwitchMenu()
-  const enabledPlatforms = { ...userSettings.enabledPlatforms }
   if (enabledPlatformKeys().length >= MAX_ACTIVE_PLATFORMS) {
     showToast(uiText('panelMenu.maxActive', { count: MAX_ACTIVE_PLATFORMS }), 'warn')
     return
   }
-  enabledPlatforms[platform] = true
-  await savePanelSettings({
-    enabledPlatforms,
-    platformOrder: userSettings.platformOrder,
-    language: userSettings.language,
-    captureDebug: userSettings.captureDebug,
-    diagnosticEnabled: userSettings.diagnosticEnabled,
-    diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
-    promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
-    nativeComposerVisible: userSettings.nativeComposerVisible,
-    promptTemplates: userSettings.promptTemplates,
-    promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
-  }, t(userSettings.language, 'panelMenu.added'), t(userSettings.language, 'panelMenu.addFailed'))
+  const commit = () => {
+    const enabledPlatforms = { ...userSettings.enabledPlatforms, [platform]: true }
+    return savePanelSettings({
+      enabledPlatforms,
+      platformOrder: userSettings.platformOrder,
+      language: userSettings.language,
+      captureDebug: userSettings.captureDebug,
+      diagnosticEnabled: userSettings.diagnosticEnabled,
+      diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
+      promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
+      nativeComposerVisible: userSettings.nativeComposerVisible,
+      promptTemplates: userSettings.promptTemplates,
+      promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
+    }, t(userSettings.language, 'panelMenu.added'), t(userSettings.language, 'panelMenu.addFailed'))
+  }
+
+  if (!isPlatformAuthorized(platform)) {
+    void requestPlatformsAndApply([platform], {
+      refreshPanels: false,
+      onGranted: commit,
+    })
+    return
+  }
+  void commit()
 }
 
 async function onClosePanel(platform: AIPlatform) {
@@ -3793,6 +4091,77 @@ function bindEvents() {
     })
   })
 
+  // 权限动态变更监听（使用可选链兼容未注入 chrome.permissions 的测试 stub）。
+  chrome.permissions?.onAdded?.addListener(() => {
+    const previous = { ...platformPermissions }
+    void (async () => {
+      const next = await syncPlatformPermissionsCache()
+      const newlyGranted = SUPPORTED_PLATFORMS.filter(
+        (platform) => next[platform] && !previous[platform] && !inPagePermissionGrantsInFlight.has(platform),
+      )
+      if (newlyGranted.length === 0) return
+      try {
+        await ensureEmbedRulesEnabled()
+      } catch (e) {
+        console.error('[AIChatRoom chat] ensureEmbedRulesEnabled on permission add failed', e)
+      }
+      await Promise.all(
+        newlyGranted
+          .filter((platform) => userSettings.enabledPlatforms[platform])
+          .map((platform) => refreshSinglePlatformStatus(platform)),
+      )
+    })()
+  })
+
+  chrome.permissions?.onRemoved?.addListener(() => {
+    const previous = { ...platformPermissions }
+    void (async () => {
+      const next = await syncPlatformPermissionsCache()
+      const revoked = SUPPORTED_PLATFORMS.filter((platform) => previous[platform] && !next[platform])
+      if (revoked.length === 0) return
+      for (const platform of revoked) {
+        panelIframe(platform).src = 'about:blank'
+        platformCommunication.markNotReady(platform)
+        questionSendCoordinator.handlePlatformDisabled(platform)
+        if (userSettings.enabledPlatforms[platform]) {
+          renderPanelAuthOverlay(platform)
+          setStatus(platform, 'warn', t(userSettings.language, 'panel.status.unauthorized'))
+        }
+      }
+      showToast(
+        uiText('permission.toast.revoked', { labels: formatPlatformLabels(revoked) }),
+        'warn',
+        4000,
+      )
+    })()
+  })
+
+  // 页内授权按钮（横幅批量 + 单面板遮罩）：零前置 await 同步发起授权。
+  btnGrantMissingPermissions?.addEventListener('click', () => {
+    const missing = getUnauthorizedActivePlatforms()
+    if (missing.length === 0) return
+    void requestPlatformsAndApply(missing)
+  })
+  document.querySelectorAll<HTMLButtonElement>('.panel-auth-grant-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const platform = btn.dataset.platform as AIPlatform | undefined
+      if (!platform) return
+      void requestPlatformsAndApply([platform])
+    })
+  })
+  for (const input of settingPlatformInputs()) {
+    input.addEventListener('change', () => {
+      const platform = input.dataset.platform as AIPlatform | undefined
+      if (!platform || !input.checked || isPlatformAuthorized(platform)) return
+      void requestPlatformsAndApply([platform], {
+        refreshPanels: false,
+        onDenied: () => {
+          input.checked = false
+        },
+      })
+    })
+  }
+
   btnNativeComposer.addEventListener('click', () => {
     // 只改开关和存储。不要重排面板，否则 Chrome 会重新加载里面的网页。
     const nativeComposerVisible = !userSettings.nativeComposerVisible
@@ -3878,7 +4247,7 @@ function bindEvents() {
   settingsVersion.addEventListener('click', () => openSettings('changelog'))
   btnExpandInput.addEventListener('click', toggleInputExpanded)
   btnSettingsClose.addEventListener('click', closeSettings)
-  btnSettingsSave.addEventListener('click', () => void onSaveSettings())
+  btnSettingsSave.addEventListener('click', () => onSaveSettings())
   btnCheckUpdate.addEventListener('click', () => void checkForUpdate())
   btnVersionCheckClose.addEventListener('click', closeVersionCheckDialog)
   btnVersionCheckGithub.addEventListener('click', () => window.open(GITHUB_RELEASES_URL, '_blank', 'noopener'))

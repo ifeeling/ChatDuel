@@ -21,6 +21,10 @@ export function isSpecificConversationUrl(platform: AIPlatform, url: string | un
     if (platform === 'doubao') return parsed.hostname.endsWith('doubao.com') && /^\/chat\/\d+/.test(parsed.pathname)
     if (platform === 'deepseek') return parsed.hostname.endsWith('chat.deepseek.com') && /^\/a\/chat\/s\/[a-f0-9-]+/.test(parsed.pathname)
     if (platform === 'claude') return parsed.hostname.endsWith('claude.ai') && /\/(chat|c)\/[a-f0-9-]+/.test(parsed.pathname)
+    if (platform === 'kimi') {
+      return (parsed.hostname === 'kimi.com' || parsed.hostname.endsWith('.kimi.com'))
+        && /^\/chat\/[^/]+/.test(parsed.pathname)
+    }
   } catch {
     return false
   }

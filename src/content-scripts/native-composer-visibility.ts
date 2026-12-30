@@ -28,6 +28,8 @@ export const NATIVE_COMPOSER_KNOWN_SELECTOR = [
   '#input-engine-container',
   'div[data-testid="chat_input"]',
   'div[data-testid="chat_footer_skill_bar"]',
+  '.chat-editor:has(.chat-input-editor)',
+  '.chat-input-box:has(.chat-input-editor)',
 ].join(', ')
 export const NATIVE_COMPOSER_KNOWN_STYLE = `html[${NATIVE_COMPOSER_MODE_ATTR}="hidden"] :is(${NATIVE_COMPOSER_KNOWN_SELECTOR}){position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;clip:rect(0,0,0,0) !important;clip-path:inset(50%) !important;white-space:nowrap !important;pointer-events:none !important;}`
 

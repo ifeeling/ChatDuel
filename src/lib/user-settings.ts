@@ -79,17 +79,9 @@ export function getDefaultUserPromptTemplates(language: UserLanguage): UserPromp
         '【历史记录】',
         '{{historyBlock}}',
         '',
-        '请按下面结构输出：',
+        '请按历史记录中实际参与回答的 AI 分别列出（每个 AI 一个 `## <AI 名称> 的意见` 小节），最后附共同意见：',
         '',
-        '## ChatGPT 的意见',
-        '',
-        '## Gemini 的意见',
-        '',
-        '## 豆包的意见',
-        '',
-        '## DeepSeek 的意见',
-        '',
-        '## Claude 的意见',
+        '## 各 AI 的意见',
         '',
         '## 共同意见',
       ].join('\n'),
@@ -136,19 +128,11 @@ export function getDefaultUserPromptTemplates(language: UserLanguage): UserPromp
       '[Records]',
       '{{historyBlock}}',
       '',
-      'Use this structure:',
+      'List each AI that actually appears in the records as its own `## <AI name> opinions` section, then end with shared opinions:',
       '',
-      '## ChatGPT opinions',
+      '## Opinions by AI',
       '',
-      '## Gemini opinions',
-      '',
-      '## Doubao opinions',
-      '',
-        '## DeepSeek opinions',
-        '',
-        '## Claude opinions',
-        '',
-        '## Shared opinions',
+      '## Shared opinions',
     ].join('\n'),
   }
 }
@@ -184,8 +168,65 @@ function getDefaultLanguage(): UserLanguage {
   return normalizeBrowserLanguage(chrome.i18n?.getUILanguage?.())
 }
 
+/**
+ * 保留历史版本内置的默认提示词模板，避免升级泛化模板后把老用户的未修改模板误判为自定义。
+ */
+export const LEGACY_DEFAULT_PROMPT_TEMPLATES: Partial<Record<UserPromptTemplateKey, readonly string[]>> = {
+  summaryOpinionDigest: [
+    [
+      '下面是多个 AI 关于同一个问题的回答记录。',
+      '',
+      '请只提取各 AI 提出的意见、建议、风险提醒和待确认点。',
+      '不要保留寒暄、客套话、自我介绍、重复背景说明。',
+      '',
+      '【历史记录】',
+      '{{historyBlock}}',
+      '',
+      '请按下面结构输出：',
+      '',
+      '## ChatGPT 的意见',
+      '',
+      '## Gemini 的意见',
+      '',
+      '## 豆包的意见',
+      '',
+      '## DeepSeek 的意见',
+      '',
+      '## Claude 的意见',
+      '',
+      '## 共同意见',
+    ].join('\n'),
+    [
+      'Here are response records from multiple AIs about the same question.',
+      '',
+      'Extract only opinions, suggestions, risk notes, and open questions from each AI.',
+      'Remove greetings, self-introductions, repeated background, and filler.',
+      '',
+      '[Records]',
+      '{{historyBlock}}',
+      '',
+      'Use this structure:',
+      '',
+      '## ChatGPT opinions',
+      '',
+      '## Gemini opinions',
+      '',
+      '## Doubao opinions',
+      '',
+      '## DeepSeek opinions',
+      '',
+      '## Claude opinions',
+      '',
+      '## Shared opinions',
+    ].join('\n'),
+  ],
+}
+
 function isKnownDefaultPromptTemplate(key: UserPromptTemplateKey, value: string): boolean {
-  return SUPPORTED_LANGUAGE_CODES.some((language) => getDefaultUserPromptTemplates(language)[key] === value)
+  if (SUPPORTED_LANGUAGE_CODES.some((language) => getDefaultUserPromptTemplates(language)[key] === value)) {
+    return true
+  }
+  return LEGACY_DEFAULT_PROMPT_TEMPLATES[key]?.includes(value) ?? false
 }
 
 function normalizePromptTemplateCustomizations(
@@ -215,8 +256,9 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
     doubao: false,
     deepseek: false,
     claude: false,
+    kimi: false,
   },
-  platformOrder: ['gemini', 'chatgpt', 'claude', 'doubao', 'deepseek'],
+  platformOrder: ['gemini', 'chatgpt', 'claude', 'doubao', 'deepseek', 'kimi'],
   language: 'zh-CN',
   captureDebug: false,
   diagnosticEnabled: true,

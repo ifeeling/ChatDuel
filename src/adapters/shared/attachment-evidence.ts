@@ -25,13 +25,19 @@ const FAILURE_TEXT_PATTERN = /异常文件|删除异常文件|未提取到文字
 const EVIDENCE_SELECTOR = [
   'img',
   'canvas',
+  'svg',
   '[class*="upload" i]',
   '[class*="attach" i]',
   '[class*="file" i]',
   '[class*="image" i]',
+  '[class*="preview" i]',
+  '[class*="document" i]',
+  '[class*="pdf" i]',
   '[data-testid*="upload" i]',
   '[data-testid*="attach" i]',
   '[data-testid*="file" i]',
+  '[data-testid*="preview" i]',
+  '[data-testid*="document" i]',
 ].join(',')
 // 故意比 EVIDENCE_SELECTOR 窄很多：只信"专门播报状态的区域"（role=alert/aria-live），
 // 不再把 EVIDENCE_SELECTOR 那批泛用的 upload/attach/file/image class 选择器也算作失败信号来源
@@ -76,10 +82,26 @@ function elementMarker(element: Element): string {
   ].join(' ').toLowerCase()
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 export function attachmentEvidenceCount(file: File, scope: ParentNode = document.body): number {
   const fileName = file.name.toLowerCase()
+  const dotIdx = fileName.lastIndexOf('.')
+  const fileStem = dotIdx > 0 ? fileName.slice(0, dotIdx) : ''
+  const fileExt = dotIdx > 0 ? fileName.slice(dotIdx + 1) : ''
+  const extPattern = !file.type.startsWith('image/') && fileExt.length >= 2
+    ? new RegExp(`\\b${escapeRegExp(fileExt)}\\b`, 'i')
+    : null
   const textHits = [...scope.querySelectorAll<HTMLElement>('*')]
-    .filter((el) => elementMarker(el).includes(fileName)).length
+    .filter((el) => {
+      const marker = elementMarker(el)
+      if (marker.includes(fileName)) return true
+      if (fileStem.length >= 3 && marker.includes(fileStem)) return true
+      if (extPattern && el.children.length === 0 && extPattern.test(marker)) return true
+      return false
+    }).length
   const uploadMarks = scope.querySelectorAll(EVIDENCE_SELECTOR).length
   return textHits + uploadMarks
 }
@@ -167,11 +189,15 @@ export async function waitForAttachmentFailure(
 export interface AttachFileWithFallbackOptions {
   /** 转发给 attachImageToFileInput 的 Plan A 查找配置（候选选择器/是否递归子 frame/最长重试等待）。 */
   inputOptions?: AttachImageOptions
+  /** 上传尝试顺序；默认先直塞 input 再 paste，兼容既有 5 平台行为。 */
+  strategy?: 'input-then-paste' | 'paste-then-input'
+  /** 单步等待附件证据出现的超时时间（毫秒）。默认 3000。 */
+  evidenceWaitMs?: number
 }
 
 /**
- * 通用"直塞 input（Plan A）→ paste（Plan B）"文件上传探测，供任意扩展名的非图片
- * 附件在任意平台适配器里复用。composer 传 null 时只做 Plan A（没有粘贴目标）。
+ * 通用文件上传探测（默认"直塞 input → paste"，也可切换为"paste → 直塞 input"），
+ * 供任意平台适配器复用。composer 传 null 时只尝试直塞 input（没有粘贴目标）。
  * 两层都没证据或被判定失败，返回 false；调用方据此决定报错文案或人工上传兜底。
  */
 export async function attachFileWithFallback(
@@ -179,30 +205,40 @@ export async function attachFileWithFallback(
   composer: HTMLElement | null,
   options: AttachFileWithFallbackOptions = {},
 ): Promise<boolean> {
+  const { strategy = 'input-then-paste', evidenceWaitMs = EVIDENCE_WAIT_MS, inputOptions } = options
   const scope = composer ? findAttachmentScope(composer) : document.body
 
-  const inputBaseline = attachmentEvidenceCount(file, scope)
-  const inputFailureBaseline = attachmentFailureSnapshot(file, scope)
-  const inputAttempted = await attachImageToFileInput(file, options.inputOptions)
-  if (inputAttempted) {
-    const evidenceFound = await waitForAttachmentEvidence(file, inputBaseline, scope)
-    if (evidenceFound) {
-      const failure = await waitForAttachmentFailure(file, scope, inputFailureBaseline)
-      if (!failure) return true
-    }
+  async function tryInputUpload(): Promise<boolean> {
+    const inputBaseline = attachmentEvidenceCount(file, scope)
+    const inputFailureBaseline = attachmentFailureSnapshot(file, scope)
+    const inputAttempted = await attachImageToFileInput(file, inputOptions)
+    if (!inputAttempted) return false
+    const evidenceFound = await waitForAttachmentEvidence(file, inputBaseline, scope, evidenceWaitMs)
+    if (!evidenceFound) return false
+    const failure = await waitForAttachmentFailure(file, scope, inputFailureBaseline)
+    return !failure
   }
 
-  if (!composer) return false
-  try {
-    composer.focus()
-  } catch {
-    // focus 可能被内嵌 frame 拦截
+  async function tryPasteUpload(): Promise<boolean> {
+    if (!composer) return false
+    try {
+      composer.focus()
+    } catch {
+      // focus 可能被内嵌 frame 拦截
+    }
+    const pasteBaseline = attachmentEvidenceCount(file, scope)
+    const pasteFailureBaseline = attachmentFailureSnapshot(file, scope)
+    dispatchPaste(composer, buildDataTransferFromFile(file))
+    const pasteEvidenceFound = await waitForAttachmentEvidence(file, pasteBaseline, scope, evidenceWaitMs)
+    if (!pasteEvidenceFound) return false
+    const pasteFailure = await waitForAttachmentFailure(file, scope, pasteFailureBaseline)
+    return !pasteFailure
   }
-  const pasteBaseline = attachmentEvidenceCount(file, scope)
-  const pasteFailureBaseline = attachmentFailureSnapshot(file, scope)
-  dispatchPaste(composer, buildDataTransferFromFile(file))
-  const pasteEvidenceFound = await waitForAttachmentEvidence(file, pasteBaseline, scope)
-  if (!pasteEvidenceFound) return false
-  const pasteFailure = await waitForAttachmentFailure(file, scope, pasteFailureBaseline)
-  return !pasteFailure
+
+  if (strategy === 'paste-then-input') {
+    if (await tryPasteUpload()) return true
+    return tryInputUpload()
+  }
+  if (await tryInputUpload()) return true
+  return tryPasteUpload()
 }
