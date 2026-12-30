@@ -14,7 +14,7 @@ A Chrome extension that lets you compare answers from multiple AIs side by side 
 - DeepSeek
 - Kimi
 
-You can show up to **3 panels** at the same time.
+You can show up to **6 panels** at the same time in a 2D equal CSS Grid. For 4–6 panels, the bottom Layout Switcher saves a preset per count (with automatic reflow on narrow windows).
 
 ## Install
 
@@ -28,7 +28,7 @@ Get ChatDuel from your browser's extension store:
 - **Shared input box** — type once at the bottom and send to all enabled AIs at once.
 - **Pending question management** — while answers are being collected, queued questions can be edited, deleted, and reordered before they are sent. A queued question may include one attachment that can be reviewed, removed, or replaced; queued attachments are limited to 50 MB in total. The queue stays hidden until at least one question is pending.
 - **Target a specific AI** — prefix with `@chatgpt`, `@claude`, `@gemini`, `@doubao`, `@deepseek`, `@kimi`, or use the @-candidate menu, to send to just one.
-- **Panel management** — each AI's title bar can switch or close the AI in that slot; "Add AI" brings hidden AIs back. If the target AI is already shown, the two panels swap positions.
+- **Panel management** — each AI's title bar lets you expand (Esc to restore grid), switch/swap positions, open the official page in a new tab, or close the panel to free memory immediately; "Add AI" brings hidden AIs back.
 - **Attachments** — images, TXT and CSV (sent as inline text), plus Markdown, HTML, PDF, Word, and Excel as real uploaded files. Other/unrecognized file types are attempted automatically too (a direct-upload attempt, then a paste fallback) unless the target platform rejects them, in which case they fall back to manual upload. Executable/script files (`.exe`, `.sh`, etc.) are blocked outright.
 - **Forwarding** — pick one or more past answers from an AI and forward them to another AI for interpretation.
 - **Summarizing** — select several Q&As from history, choose which AIs take part, and let a chosen AI write a comparison summary. "Final conclusion / disagreements only / short summary / combined opinion" each have their own configurable prompt.

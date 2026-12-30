@@ -50,6 +50,9 @@ import {
   loadUserSettings,
   saveUserSettings,
   swapPlatformOrder,
+  type LayoutPreset4,
+  type LayoutPreset5,
+  type LayoutPreset6,
   type UserPromptTemplateCustomizations,
   type UserPromptTemplateKey,
   type UserPromptTemplates,
@@ -84,7 +87,11 @@ import {
   type SendLockState,
 } from '../lib/send-lock'
 import { buildSessionHtmlExport, buildSessionMarkdownExport, formatBytes, formatCapturedMarkdownText, formatSessionMarkdown } from '../lib/history-format'
-import { buildSummaryPrompt } from '../lib/summary-builder'
+import {
+  SUMMARY_OVERLONG_CHAR_THRESHOLD,
+  buildSummaryPrompt,
+  estimateSummaryPromptLength,
+} from '../lib/summary-builder'
 import { buildTransferContent, buildTransferSourceOptions, type TransferSourceOption } from '../lib/transfer-source'
 import { isSourceBusy, isTargetBusy, truncateTransferContent } from '../lib/transfer-plan'
 import { bindComposerFocusRestorer } from '../lib/focus-restore'
@@ -143,7 +150,9 @@ import {
 } from './prompt-optimization-coordinator'
 import { resizeComposerTextarea } from './composer-resize'
 import { createPanelExpandController } from './panel-expand'
-import { applyPanelGridLayout } from './panel-grid-layout'
+import { applyPanelGridLayout, type PanelGridLayoutPlan } from './panel-grid-layout'
+import { createStaggeredPlatformLoader } from './staggered-platform-loader'
+import { createFloatingTooltip } from './floating-tooltip'
 
 // ---------- 版本检查 ----------
 const GITHUB_RELEASES_URL = `https://github.com/${REPO}/releases`
@@ -167,6 +176,10 @@ const panelsContainer = $<HTMLElement>('.panels')
 const permissionBanner = document.querySelector<HTMLElement>('#permission-banner')
 const permissionBannerCopy = document.querySelector<HTMLSpanElement>('#permission-banner-copy')
 const btnGrantMissingPermissions = document.querySelector<HTMLButtonElement>('#btn-grant-missing-permissions')
+const memoryHintBanner = document.querySelector<HTMLElement>('#memory-hint-banner')
+const memoryHintBody = document.querySelector<HTMLSpanElement>('#memory-hint-body')
+const btnMemoryHintDismissForever = document.querySelector<HTMLButtonElement>('#btn-memory-hint-dismiss-forever')
+const btnMemoryHintClose = document.querySelector<HTMLButtonElement>('#btn-memory-hint-close')
 const panelExpandBanner = $<HTMLDivElement>('#panel-expand-banner')
 const panelExpandBannerCopy = $<HTMLSpanElement>('#panel-expand-banner-copy')
 const btnPanelExpandRestore = $<HTMLButtonElement>('#btn-panel-expand-restore')
@@ -174,6 +187,8 @@ const composer = $<HTMLElement>('.composer')
 const composerTextbox = $<HTMLDivElement>('#composer-textbox')
 const composerTextboxSlot = $<HTMLDivElement>('#composer-textbox-slot')
 const composerToolbar = $<HTMLDivElement>('.composer-toolbar')
+const btnLayoutPreset = document.querySelector<HTMLButtonElement>('#btn-layout-preset')
+const layoutPresetMenu = document.querySelector<HTMLDivElement>('#layout-preset-menu')
 const btnSummary = $<HTMLButtonElement>('#btn-summary')
 const btnHistory = $<HTMLButtonElement>('#btn-history')
 const btnConversations = $<HTMLButtonElement>('#btn-conversations')
@@ -211,6 +226,7 @@ const btnVersionCheckGithub = $<HTMLButtonElement>('#btn-version-check-github')
 const btnVersionCheckStore = $<HTMLButtonElement>('#btn-version-check-store')
 const versionCheckStoreHint = $<HTMLSpanElement>('#version-check-store-hint')
 const settingLanguage = $<HTMLSelectElement>('#setting-language')
+const settingNativeComposerVisible = document.querySelector<HTMLInputElement>('#setting-native-composer-visible')
 const settingPromptKind = $<HTMLSelectElement>('#setting-prompt-kind')
 const settingPromptLabel = $<HTMLSpanElement>('#setting-prompt-label')
 const settingPromptTemplate = $<HTMLTextAreaElement>('#setting-prompt-template')
@@ -253,6 +269,9 @@ const summaryTargetSelect = $<HTMLSelectElement>('#summary-target')
 const summaryModeSelect = $<HTMLSelectElement>('#summary-mode')
 const summarySourceLabel = $<HTMLSpanElement>('#summary-sentence-suffix')
 const summarySourceList = $<HTMLDivElement>('#summary-source-list')
+const summaryLengthRow = document.querySelector<HTMLDivElement>('#summary-length-row')
+const summaryLengthValue = document.querySelector<HTMLElement>('#summary-length-value')
+const summaryOverlongWarning = document.querySelector<HTMLDivElement>('#summary-overlong-warning')
 const summarySelected = $<HTMLDivElement>('#summary-selected')
 const summaryPreviewTitle = $<HTMLHeadingElement>('#summary-preview-title')
 const summaryPreview = $<HTMLDivElement>('#summary-preview')
@@ -329,7 +348,9 @@ function renderSitePermissionBadges() {
     badge.dataset.granted = granted ? 'true' : 'false'
     badge.textContent = t(userSettings.language, granted ? 'permission.badge.granted' : 'permission.badge.ungranted')
     const badgeTitle = t(userSettings.language, granted ? 'permission.badge.grantedTitle' : 'permission.badge.ungrantedTitle')
-    badge.title = badgeTitle
+    badge.removeAttribute('title')
+    badge.dataset.tooltip = badgeTitle
+    badge.dataset.tooltipPlacement = 'bottom'
     badge.setAttribute('aria-label', badgeTitle)
   })
 }
@@ -415,7 +436,191 @@ function requestPlatformsAndApply(
 
 // ---------- 状态 ----------
 let userSettings: UserSettings = DEFAULT_USER_SETTINGS
+let memoryHintClosedThisSession = false
+let lastGridLayoutPlan: PanelGridLayoutPlan | null = null
+const lastRefreshResult = new Map<AIPlatform, boolean>()
 let promptOptimizationConfig: PromptOptimizationClientConfig | undefined
+
+const floatingTooltip = createFloatingTooltip({
+  resolveKey: (key) => t(userSettings.language, key),
+})
+
+function renderMemoryHintBanner() {
+  if (!memoryHintBanner) return
+  if (memoryHintBody) memoryHintBody.textContent = t(userSettings.language, 'memoryHint.body')
+  if (btnMemoryHintDismissForever) {
+    btnMemoryHintDismissForever.textContent = t(userSettings.language, 'memoryHint.dismissForever')
+  }
+  if (btnMemoryHintClose) {
+    btnMemoryHintClose.setAttribute('aria-label', t(userSettings.language, 'common.close'))
+  }
+  const shouldShow = activePlatforms().length >= 5
+    && !userSettings.multiGridMemoryHintDismissed
+    && !memoryHintClosedThisSession
+  memoryHintBanner.hidden = !shouldShow
+}
+
+function buildLayoutThumbSvg(count: 4 | 5 | 6, preset: string, className: string): string {
+  const fill = 'fill="currentColor" opacity="0.88"'
+  if (count === 4 && preset === '1row') {
+    return `<svg class="${className}" viewBox="0 0 26 20" aria-hidden="true"><rect x="1" y="2" width="5" height="16" rx="1" ${fill}/><rect x="7.3" y="2" width="5" height="16" rx="1" ${fill}/><rect x="13.6" y="2" width="5" height="16" rx="1" ${fill}/><rect x="19.9" y="2" width="5" height="16" rx="1" ${fill}/></svg>`
+  }
+  if (count === 4) {
+    return `<svg class="${className}" viewBox="0 0 26 20" aria-hidden="true"><rect x="1" y="2" width="11.2" height="7.2" rx="1" ${fill}/><rect x="13.8" y="2" width="11.2" height="7.2" rx="1" ${fill}/><rect x="1" y="10.8" width="11.2" height="7.2" rx="1" ${fill}/><rect x="13.8" y="10.8" width="11.2" height="7.2" rx="1" ${fill}/></svg>`
+  }
+  if (count === 5 && preset === '2col') {
+    return `<svg class="${className}" viewBox="0 0 26 20" aria-hidden="true"><rect x="1" y="1.5" width="11.2" height="4.8" rx="1" ${fill}/><rect x="13.8" y="1.5" width="11.2" height="4.8" rx="1" ${fill}/><rect x="1" y="7.6" width="11.2" height="4.8" rx="1" ${fill}/><rect x="13.8" y="7.6" width="11.2" height="4.8" rx="1" ${fill}/><rect x="1" y="13.7" width="24" height="4.8" rx="1" ${fill}/></svg>`
+  }
+  if (count === 5) {
+    return `<svg class="${className}" viewBox="0 0 26 20" aria-hidden="true"><rect x="1" y="2" width="7" height="7.2" rx="1" ${fill}/><rect x="9.5" y="2" width="7" height="7.2" rx="1" ${fill}/><rect x="18" y="2" width="7" height="7.2" rx="1" ${fill}/><rect x="1" y="10.8" width="11.2" height="7.2" rx="1" ${fill}/><rect x="13.8" y="10.8" width="11.2" height="7.2" rx="1" ${fill}/></svg>`
+  }
+  if (count === 6 && preset === '2col') {
+    return `<svg class="${className}" viewBox="0 0 26 20" aria-hidden="true"><rect x="1" y="1.5" width="11.2" height="4.8" rx="1" ${fill}/><rect x="13.8" y="1.5" width="11.2" height="4.8" rx="1" ${fill}/><rect x="1" y="7.6" width="11.2" height="4.8" rx="1" ${fill}/><rect x="13.8" y="7.6" width="11.2" height="4.8" rx="1" ${fill}/><rect x="1" y="13.7" width="11.2" height="4.8" rx="1" ${fill}/><rect x="13.8" y="13.7" width="11.2" height="4.8" rx="1" ${fill}/></svg>`
+  }
+  return `<svg class="${className}" viewBox="0 0 26 20" aria-hidden="true"><rect x="1" y="2" width="7" height="7.2" rx="1" ${fill}/><rect x="9.5" y="2" width="7" height="7.2" rx="1" ${fill}/><rect x="18" y="2" width="7" height="7.2" rx="1" ${fill}/><rect x="1" y="10.8" width="7" height="7.2" rx="1" ${fill}/><rect x="9.5" y="10.8" width="7" height="7.2" rx="1" ${fill}/><rect x="18" y="10.8" width="7" height="7.2" rx="1" ${fill}/></svg>`
+}
+
+function layoutOptionsForCount(count: 4 | 5 | 6): Array<{ id: string; title: string; desc: string }> {
+  const language = userSettings.language
+  if (count === 4) {
+    return [
+      { id: 'auto', title: t(language, 'layout.opt.4.auto.title'), desc: t(language, 'layout.opt.4.auto.desc') },
+      { id: '1row', title: t(language, 'layout.opt.4.1row.title'), desc: t(language, 'layout.opt.4.1row.desc') },
+    ]
+  }
+  if (count === 5) {
+    return [
+      { id: 'auto', title: t(language, 'layout.opt.5.auto.title'), desc: t(language, 'layout.opt.5.auto.desc') },
+      { id: '2col', title: t(language, 'layout.opt.5.2col.title'), desc: t(language, 'layout.opt.5.2col.desc') },
+    ]
+  }
+  return [
+    { id: 'auto', title: t(language, 'layout.opt.6.auto.title'), desc: t(language, 'layout.opt.6.auto.desc') },
+    { id: '2col', title: t(language, 'layout.opt.6.2col.title'), desc: t(language, 'layout.opt.6.2col.desc') },
+  ]
+}
+
+function closeLayoutPresetMenu() {
+  if (layoutPresetMenu) layoutPresetMenu.hidden = true
+  if (btnLayoutPreset) btnLayoutPreset.setAttribute('aria-expanded', 'false')
+}
+
+function positionLayoutPresetMenu(anchor: HTMLElement) {
+  if (!layoutPresetMenu) return
+  const wasHidden = layoutPresetMenu.hidden
+  if (wasHidden) {
+    layoutPresetMenu.hidden = false
+    layoutPresetMenu.style.visibility = 'hidden'
+  }
+  const rect = anchor.getBoundingClientRect()
+  const menuWidth = layoutPresetMenu.offsetWidth || 260
+  const menuHeight = layoutPresetMenu.offsetHeight || 140
+  const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8))
+  const top = Math.max(8, rect.top - menuHeight - 8)
+  layoutPresetMenu.style.left = `${Math.round(left)}px`
+  layoutPresetMenu.style.top = `${Math.round(top)}px`
+  if (wasHidden) {
+    layoutPresetMenu.style.visibility = ''
+    layoutPresetMenu.hidden = true
+  }
+}
+
+function renderLayoutPresetMenu(count: 4 | 5 | 6) {
+  if (!layoutPresetMenu) return
+  layoutPresetMenu.replaceChildren()
+  const title = document.createElement('div')
+  title.className = 'layout-preset-title'
+  title.textContent = t(userSettings.language, 'layout.menuTitle')
+  layoutPresetMenu.appendChild(title)
+
+  if (lastGridLayoutPlan?.isAutoReflowed) {
+    const warn = document.createElement('div')
+    warn.className = 'layout-preset-warn'
+    warn.textContent = t(userSettings.language, 'layout.autoReflowWarn')
+    layoutPresetMenu.appendChild(warn)
+  }
+
+  const currentPreset = userSettings.layoutPresets[count]
+  for (const opt of layoutOptionsForCount(count)) {
+    const isSelected = currentPreset === opt.id
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.role = 'menuitemradio'
+    btn.setAttribute('aria-checked', isSelected ? 'true' : 'false')
+    btn.className = `layout-preset-option${isSelected ? ' is-selected' : ''}`
+    btn.innerHTML = buildLayoutThumbSvg(count, opt.id, 'layout-preset-thumb')
+
+    const textWrap = document.createElement('span')
+    textWrap.className = 'layout-preset-opt-text'
+    const titleEl = document.createElement('span')
+    titleEl.className = 'layout-preset-opt-title'
+    titleEl.textContent = opt.title
+    const descEl = document.createElement('span')
+    descEl.className = 'layout-preset-opt-desc'
+    descEl.textContent = opt.desc
+    textWrap.append(titleEl, descEl)
+    btn.appendChild(textWrap)
+
+    if (isSelected) {
+      const check = document.createElement('span')
+      check.className = 'layout-preset-check'
+      check.textContent = '✓'
+      btn.appendChild(check)
+    }
+
+    btn.addEventListener('click', () => {
+      closeLayoutPresetMenu()
+      const nextLayoutPresets = count === 4
+        ? { ...userSettings.layoutPresets, 4: opt.id as LayoutPreset4 }
+        : count === 5
+          ? { ...userSettings.layoutPresets, 5: opt.id as LayoutPreset5 }
+          : { ...userSettings.layoutPresets, 6: opt.id as LayoutPreset6 }
+      userSettings = { ...userSettings, layoutPresets: nextLayoutPresets }
+      applyPanelOrder(userSettings.platformOrder)
+      const patch = count === 4
+        ? { 4: opt.id as LayoutPreset4 }
+        : count === 5
+          ? { 5: opt.id as LayoutPreset5 }
+          : { 6: opt.id as LayoutPreset6 }
+      void saveUserSettings({ layoutPresets: patch }).catch((error) => {
+        console.error('[AIChatRoom chat] save layout preset failed', error)
+      })
+    })
+    layoutPresetMenu.appendChild(btn)
+  }
+}
+
+function syncLayoutPresetUi() {
+  if (!btnLayoutPreset) return
+  const count = activePlatforms().length
+  const supported = count === 4 || count === 5 || count === 6
+  btnLayoutPreset.hidden = !supported
+  if (!supported) {
+    btnLayoutPreset.classList.remove('is-layout-active')
+    closeLayoutPresetMenu()
+    return
+  }
+  const currentPreset = userSettings.layoutPresets[count]
+  btnLayoutPreset.classList.toggle('is-layout-active', currentPreset !== 'auto')
+  btnLayoutPreset.innerHTML = buildLayoutThumbSvg(count, currentPreset, 'layout-preset-icon')
+  if (layoutPresetMenu && !layoutPresetMenu.hidden) {
+    renderLayoutPresetMenu(count)
+    positionLayoutPresetMenu(btnLayoutPreset)
+  }
+}
+
+function openLayoutPresetMenu() {
+  if (!btnLayoutPreset || !layoutPresetMenu) return
+  const count = activePlatforms().length
+  if (count !== 4 && count !== 5 && count !== 6) return
+  floatingTooltip.hide()
+  closePanelSwitchMenu()
+  if (atPopupOpen) closeAtPopup()
+  renderLayoutPresetMenu(count)
+  positionLayoutPresetMenu(btnLayoutPreset)
+  layoutPresetMenu.hidden = false
+  btnLayoutPreset.setAttribute('aria-expanded', 'true')
+}
 
 const promptOptimizationCoordinator = createPromptOptimizationCoordinator({
   requestOptimize: async (prompt) => {
@@ -560,6 +765,8 @@ function applyStaticUiLanguage(language: UserLanguage) {
   setElementAriaLabel('#btn-conversations', t(language, 'toolbar.officialChatsTitle'))
   setElementAriaLabel('#btn-add-panel', t(language, 'toolbar.addAiTitle'))
   setElementAriaLabel('#btn-native-composer', t(language, 'toolbar.nativeComposer'))
+  setElementAriaLabel('#btn-layout-preset', t(language, 'toolbar.layoutPresetLabel'))
+  if (layoutPresetMenu) layoutPresetMenu.setAttribute('aria-label', t(language, 'toolbar.layoutPresetLabel'))
   setElementAriaLabel('#btn-expand-input', t(language, composer.classList.contains('expanded') ? 'toolbar.collapseInput' : 'toolbar.expandInput'))
   setElementAriaLabel('#btn-send', t(language, 'toolbar.send'))
   inputEl.placeholder = t(language, 'input.placeholder')
@@ -571,7 +778,8 @@ function applyStaticUiLanguage(language: UserLanguage) {
   setElementText('[data-settings-tab="prompts"]', t(language, 'settings.promptsTab'))
   setElementText('[data-settings-tab="diagnostics"]', t(language, 'settings.diagnosticsTab'))
   setElementText('[data-settings-tab="health-check"]', t(language, 'settings.healthCheckTab'))
-  setElementText('.settings-nav-item:disabled', t(language, 'settings.shortcutsTab'))
+  setElementText('#settings-shortcuts-label', t(language, 'settings.shortcutsTab'))
+  setElementText('#settings-shortcuts-soon', t(language, 'settings.shortcutsSoonBadge'))
   setElementText('[data-settings-tab="changelog"]', t(language, 'settings.changelogTab'))
   setElementText('[data-settings-tab="help"]', t(language, 'settings.helpTab'))
   setElementText('#settings-changelog-title', t(language, 'changelog.title'))
@@ -598,13 +806,20 @@ function applyStaticUiLanguage(language: UserLanguage) {
   setElementText('#btn-health-check-fix-all', t(language, 'settings.healthCheckFixAll'))
   setElementText('#health-check-empty', t(language, 'settings.healthCheckEmpty'))
   renderHealthCheckResults(lastHealthCheckResults)
-  setElementText('.settings-field span', t(language, 'settings.language'))
+  setElementText('#setting-language-label', t(language, 'settings.language'))
+  setElementText('#setting-native-composer-label', t(language, 'settings.nativeComposerLabel'))
+  setElementText('#settings-order-hint', t(language, 'settings.orderHint'))
   setElementText('#btn-refresh', t(language, 'settings.refreshStatus'))
-  setElementTitle('#btn-refresh', t(language, 'settings.refreshStatusTitle'))
+  document.querySelector('#btn-refresh')?.removeAttribute('title')
   setElementText('#settings-note-prefix', t(language, 'settings.notePrefix'))
   setElementText('#settings-note-body', t(language, 'settings.noteBody'))
-  setElementTitle('#btn-check-update', t(language, 'versionCheck.check'))
-  setElementTitle('#settings-version', t(language, 'settings.versionChangelogHint'))
+  document.querySelector('#btn-check-update')?.removeAttribute('title')
+  setElementAriaLabel('#btn-check-update', t(language, 'versionCheck.check'))
+  document.querySelector('#settings-version')?.removeAttribute('title')
+  setElementAriaLabel('#settings-version', t(language, 'settings.versionChangelogHint'))
+  document.querySelectorAll<HTMLButtonElement>('.info-tip-icon').forEach((btn) => {
+    btn.setAttribute('aria-label', t(language, 'common.helpAria'))
+  })
   setElementText('#settings-link-website .settings-link-text', t(language, 'settings.website'))
   setElementTitle('#settings-link-website', t(language, 'settings.website'))
   setElementText('#settings-link-github .settings-link-text', t(language, 'settings.github'))
@@ -655,6 +870,9 @@ function applyStaticUiLanguage(language: UserLanguage) {
   summarySourceLabel.textContent = t(language, 'summary.sentenceSuffix')
   summarySourceList.setAttribute('aria-label', t(language, 'summary.sourceAriaLabel'))
   summarySelected.textContent = formatUiText(language, 'summary.selectedCount', { count: selectedSummaryIds.size })
+  setElementText('#summary-length-label', t(language, 'summary.lengthLabel'))
+  setElementText('#summary-overlong-warning-text', t(language, 'summary.overlongWarning'))
+  updateSummaryLengthIndicator()
   btnSummaryCancel.textContent = t(language, 'common.cancel')
   btnSummaryGenerate.textContent = t(language, 'summary.generate')
   summaryPreviewTitle.textContent = t(language, 'summary.previewTitle')
@@ -692,6 +910,8 @@ function applyStaticUiLanguage(language: UserLanguage) {
   })
   panelExpandController.sync()
   renderAllPermissionUi()
+  renderMemoryHintBanner()
+  syncLayoutPresetUi()
   renderChangelog(language)
   renderHelpContent(language)
 }
@@ -753,14 +973,22 @@ function setStatus(p: AIPlatform, state: 'ok' | 'err' | 'warn', text: string, re
   statusText(p).textContent = text
   const item = platformStatusItem(p)
   if (item) {
+    item.title = ''
     if (retryable) {
       item.dataset.retryable = 'true'
       item.style.cursor = 'pointer'
-      item.title = t(userSettings.language, 'healthCheck.action.reload')
+      item.dataset.tooltip = `${text} — ${t(userSettings.language, 'healthCheck.action.reload')}`
+      item.dataset.tooltipPlacement = 'bottom'
     } else {
       delete item.dataset.retryable
       item.style.cursor = ''
-      item.title = ''
+      if (text !== t(userSettings.language, 'panel.status.opened') || text.length > 6) {
+        item.dataset.tooltip = text
+        item.dataset.tooltipPlacement = 'bottom'
+      } else {
+        delete item.dataset.tooltip
+        delete item.dataset.tooltipPlacement
+      }
     }
   }
 }
@@ -919,6 +1147,12 @@ function renderQueue() {
       removeAttachment: t(userSettings.language, 'queue.removeAttachment'),
       emptyContent: t(userSettings.language, 'queue.emptyContent'),
       attachmentsTooLarge: t(userSettings.language, 'queue.attachmentsTooLarge'),
+      formatTargetSummary: (labels) => uiText('queue.targetsFolded', {
+        firstTwo: labels.slice(0, 2).join(userSettings.language === 'zh-CN' ? '、' : ', '),
+        rest: labels.length - 2,
+        count: labels.length,
+      }),
+      formatFullTargets: (labels) => labels.join(userSettings.language === 'zh-CN' ? '、' : ', '),
     },
     platformLabel: (platform) => platformLabel(platform),
     editablePlatforms: platformsWithCapability('supportsText').map((platform) => ({
@@ -1224,13 +1458,15 @@ let panelGridWindowResizeHandler: (() => void) | null = null
 
 function applyPanelOrder(order: AIPlatform[]) {
   const viewportWidth = panelsContainer.getBoundingClientRect().width
-  applyPanelGridLayout(
+  lastGridLayoutPlan = applyPanelGridLayout(
     panelsContainer,
     order,
     viewportWidth,
     userSettings.layoutPresets,
     composer,
   )
+  syncLayoutPresetUi()
+  renderMemoryHintBanner()
 }
 
 function schedulePanelGridRelayout() {
@@ -1292,6 +1528,7 @@ function applyUserSettings(
     if (status) status.hidden = !enabled
     if (!enabled && iframe) {
       iframe.src = 'about:blank'
+      lastRefreshResult.delete(p)
       platformCommunication.markNotReady(p)
     }
     if (!enabled) {
@@ -1308,6 +1545,9 @@ function applyUserSettings(
   }
   btnAddPanel.hidden = false
   btnNativeComposer.setAttribute('aria-pressed', settings.nativeComposerVisible ? 'true' : 'false')
+  if (settingNativeComposerVisible) {
+    settingNativeComposerVisible.checked = settings.nativeComposerVisible
+  }
   const canTransfer = platformsWithCapability('supportsLastResponse').length >= 1 && platformsWithCapability('supportsText').length >= 2
   document.querySelectorAll<HTMLButtonElement>('.panel-transfer').forEach((btn) => {
     const platform = btn.dataset.platform as AIPlatform | undefined
@@ -1359,6 +1599,9 @@ function renderPromptTemplateEditor() {
 
 function renderSettingsForm() {
   settingLanguage.value = userSettings.language
+  if (settingNativeComposerVisible) {
+    settingNativeComposerVisible.checked = userSettings.nativeComposerVisible
+  }
   for (const input of settingPlatformInputs()) {
     const platform = input.dataset.platform as AIPlatform
     input.checked = !!userSettings.enabledPlatforms[platform]
@@ -1847,7 +2090,7 @@ async function commitSaveSettings(enabledPlatforms: Record<AIPlatform, boolean>)
     diagnosticEnabled: settingDiagnosticEnabled.checked,
     diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
     promptOptimizationEnabled: settingPromptOptimizationEnabled.checked,
-    nativeComposerVisible: userSettings.nativeComposerVisible,
+    nativeComposerVisible: settingNativeComposerVisible?.checked ?? userSettings.nativeComposerVisible,
     layoutPresets: userSettings.layoutPresets,
     multiGridMemoryHintDismissed: userSettings.multiGridMemoryHintDismissed,
     promptTemplates: promptTemplateDrafts,
@@ -1955,7 +2198,7 @@ async function bootstrap() {
   await refreshAllStatuses()
 }
 
-async function refreshSinglePlatformStatus(p: AIPlatform): Promise<boolean> {
+async function runSinglePlatformRefresh(p: AIPlatform): Promise<boolean> {
   if (!getPlatformCapabilities(p).supportsEmbed) {
     platformCommunication.markNotReady(p)
     setStatus(p, 'warn', t(userSettings.language, 'panel.status.pending'))
@@ -2010,11 +2253,31 @@ async function refreshSinglePlatformStatus(p: AIPlatform): Promise<boolean> {
   return false
 }
 
+const staggeredPlatformLoader = createStaggeredPlatformLoader({
+  isCold: (platform) => {
+    if (!getPlatformCapabilities(platform).supportsEmbed) return false
+    if (!isPlatformAuthorized(platform)) return false
+    const src = panelIframe(platform).src
+    return !src || src === 'about:blank'
+  },
+  canLoad: (platform) => !!userSettings.enabledPlatforms[platform],
+  loadOne: async (platform) => {
+    const ok = await runSinglePlatformRefresh(platform)
+    lastRefreshResult.set(platform, ok)
+  },
+})
+
+async function refreshSinglePlatformStatus(p: AIPlatform): Promise<boolean> {
+  await staggeredPlatformLoader.loadOne(p)
+  return lastRefreshResult.get(p) === true
+}
+
 async function reconnectSinglePlatform(p: AIPlatform): Promise<void> {
   if (!getPlatformCapabilities(p).supportsEmbed) return
   if (!isPlatformAuthorized(p)) {
     platformCommunication.markNotReady(p)
     panelIframe(p).src = 'about:blank'
+    lastRefreshResult.set(p, false)
     renderPanelAuthOverlay(p)
     setStatus(p, 'warn', t(userSettings.language, 'panel.status.unauthorized'))
     return
@@ -2026,9 +2289,10 @@ async function reconnectSinglePlatform(p: AIPlatform): Promise<void> {
 
 async function refreshAllStatuses(): Promise<{ ok: number; total: number }> {
   const platforms = activePlatforms()
-  const results = await Promise.all(platforms.map((p) => refreshSinglePlatformStatus(p)))
+  await staggeredPlatformLoader.loadAll(platforms)
+  const okCount = platforms.filter((platform) => lastRefreshResult.get(platform) === true).length
   return {
-    ok: results.filter(Boolean).length,
+    ok: okCount,
     total: platforms.length,
   }
 }
@@ -2122,6 +2386,8 @@ async function onSend() {
 bindPendingQuestionPageLifecycle(pendingQuestionQueue, window)
 window.addEventListener('beforeunload', () => {
   disposePanelGridResizeObserver()
+  staggeredPlatformLoader.dispose()
+  floatingTooltip.dispose()
   questionSendCoordinator.dispose()
 })
 
@@ -3229,11 +3495,34 @@ function renderSummaryList() {
   updateSummarySelectedCount()
 }
 
+function updateSummaryLengthIndicator() {
+  if (!summaryLengthRow && !summaryOverlongWarning) return
+  const sessions = selectedSummarySessions()
+  const includedPlatforms = [...selectedSummaryPlatforms]
+  const mode = (summaryModeSelect.value || 'final-answer') as SummaryMode
+  const target = summaryTargetSelect.value as AIPlatform | ''
+  const charCount = sessions.length === 0 || includedPlatforms.length === 0
+    ? 0
+    : estimateSummaryPromptLength(userSettings.promptTemplates[SUMMARY_MODE_TEMPLATE_KEYS[mode]], sessions, {
+      targetLabel: target ? platformLabel(target) : 'AI',
+      mode,
+      modeLabel: summaryModeLabelText(mode),
+      includedPlatforms,
+    })
+  if (summaryLengthValue) {
+    summaryLengthValue.textContent = `${charCount.toLocaleString(userSettings.language)} ${t(userSettings.language, 'summary.lengthUnit')}`
+  }
+  if (summaryOverlongWarning) {
+    summaryOverlongWarning.hidden = charCount <= SUMMARY_OVERLONG_CHAR_THRESHOLD
+  }
+}
+
 function updateSummarySelectedCount() {
   summarySelected.textContent = uiText('summary.selectedCount', { count: selectedSummaryIds.size })
   btnSummaryGenerate.disabled = selectedSummaryIds.size === 0
   renderSummarySourceOptions()
   renderSummaryPreview()
+  updateSummaryLengthIndicator()
 }
 
 function availableSummaryPlatforms(): AIPlatform[] {
@@ -3277,6 +3566,7 @@ function renderSummarySourceOptions() {
       if (input.checked) selectedSummaryPlatforms.add(platform)
       else selectedSummaryPlatforms.delete(platform)
       renderSummaryPreview()
+      updateSummaryLengthIndicator()
     })
     const text = document.createElement('span')
     text.textContent = platformLabel(platform)
@@ -4101,6 +4391,7 @@ function bindEvents() {
       if (revoked.length === 0) return
       for (const platform of revoked) {
         panelIframe(platform).src = 'about:blank'
+        lastRefreshResult.set(platform, false)
         platformCommunication.markNotReady(platform)
         questionSendCoordinator.handlePlatformDisabled(platform)
         if (userSettings.enabledPlatforms[platform]) {
@@ -4142,13 +4433,41 @@ function bindEvents() {
     })
   }
 
+  btnMemoryHintClose?.addEventListener('click', () => {
+    memoryHintClosedThisSession = true
+    renderMemoryHintBanner()
+  })
+  btnMemoryHintDismissForever?.addEventListener('click', () => {
+    userSettings = { ...userSettings, multiGridMemoryHintDismissed: true }
+    renderMemoryHintBanner()
+    void saveUserSettings({ multiGridMemoryHintDismissed: true }).catch((error) => {
+      console.error('[AIChatRoom chat] dismiss memory hint failed', error)
+    })
+  })
+  btnLayoutPreset?.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (layoutPresetMenu && !layoutPresetMenu.hidden) {
+      closeLayoutPresetMenu()
+      return
+    }
+    openLayoutPresetMenu()
+  })
+  document.querySelectorAll<HTMLButtonElement>('.info-tip-icon').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+  })
   btnNativeComposer.addEventListener('click', () => {
-    // 只改开关和存储。不要重排面板，否则 Chrome 会重新加载里面的网页。
+    // 只改开关和存储，保持面板顺序不动，避免重载里面的网页。
     const nativeComposerVisible = !userSettings.nativeComposerVisible
     void saveUserSettings({ nativeComposerVisible })
       .then((saved) => {
         userSettings = saved
         btnNativeComposer.setAttribute('aria-pressed', saved.nativeComposerVisible ? 'true' : 'false')
+        if (settingNativeComposerVisible) {
+          settingNativeComposerVisible.checked = saved.nativeComposerVisible
+        }
       })
       .catch((error) => {
         console.error('[AIChatRoom chat] native composer visibility failed', error)
@@ -4182,6 +4501,8 @@ function bindEvents() {
   btnSummaryClose.addEventListener('click', closeSummaryDialog)
   btnSummaryCancel.addEventListener('click', closeSummaryDialog)
   btnSummaryGenerate.addEventListener('click', () => void onGenerateSummary())
+  summaryModeSelect.addEventListener('change', updateSummaryLengthIndicator)
+  summaryTargetSelect.addEventListener('change', updateSummaryLengthIndicator)
   summaryOverlay.addEventListener('click', (e) => {
     if (e.target === summaryOverlay) closeSummaryDialog()
   })
@@ -4196,6 +4517,14 @@ function bindEvents() {
     const target = e.target
     if (!(target instanceof Node)) return
     if (!panelSwitchMenu.hidden && !panelSwitchMenu.contains(target)) closePanelSwitchMenu()
+    if (
+      layoutPresetMenu
+      && !layoutPresetMenu.hidden
+      && !layoutPresetMenu.contains(target)
+      && !btnLayoutPreset?.contains(target)
+    ) {
+      closeLayoutPresetMenu()
+    }
   })
   btnHistory.addEventListener('click', onHistory)
   btnHistoryClose.addEventListener('click', closeHistory)
@@ -4244,6 +4573,18 @@ function bindEvents() {
     applyStaticUiLanguage(language)
     updatePromptOptimizationButtonState()
   })
+  settingNativeComposerVisible?.addEventListener('change', () => {
+    const nativeComposerVisible = settingNativeComposerVisible.checked
+    void saveUserSettings({ nativeComposerVisible })
+      .then((saved) => {
+        userSettings = saved
+        btnNativeComposer.setAttribute('aria-pressed', saved.nativeComposerVisible ? 'true' : 'false')
+        settingNativeComposerVisible.checked = saved.nativeComposerVisible
+      })
+      .catch((error) => {
+        console.error('[AIChatRoom chat] setting native composer visibility failed', error)
+      })
+  })
   settingPromptKind.addEventListener('change', () => {
     syncCurrentPromptDraft()
     selectedPromptTemplateKey = settingPromptKind.value as UserPromptTemplateKey
@@ -4285,6 +4626,10 @@ function bindEvents() {
     }
     if (!panelSwitchMenu.hidden) {
       closePanelSwitchMenu()
+      return
+    }
+    if (layoutPresetMenu && !layoutPresetMenu.hidden) {
+      closeLayoutPresetMenu()
       return
     }
     if (!versionCheckOverlay.hidden) {
