@@ -152,6 +152,44 @@ export const PLATFORM_PERMISSION_SPECS: Record<AIPlatform, PlatformPermissionSpe
     ],
     dnrRules: [{ ruleId: 3, host: 'claude.ai' }],
   },
+  kimi: {
+    platform: 'kimi',
+    origins: ['https://www.kimi.com/*', 'https://kimi.com/*'],
+    officialTabPrefixes: ['https://www.kimi.com/', 'https://kimi.com/'],
+    scripts: [
+      {
+        id: 'chatduel-kimi-isolated',
+        srcEntry: 'src/content-scripts/kimi-content.ts',
+        distJs: 'content-scripts/kimi-content.js',
+        matches: ['https://www.kimi.com/*', 'https://kimi.com/*'],
+        world: 'ISOLATED',
+        runAt: 'document_idle',
+        css: [NATIVE_COMPOSER_CSS_DIST],
+        allFrames: true,
+        persistAcrossSessions: true,
+      },
+    ],
+    dnrRules: [{ ruleId: 6, host: 'kimi.com' }],
+  },
+  qwen: {
+    platform: 'qwen',
+    origins: ['https://chat.qwen.ai/*'],
+    officialTabPrefixes: ['https://chat.qwen.ai/'],
+    scripts: [
+      {
+        id: 'chatduel-qwen-isolated',
+        srcEntry: 'src/content-scripts/qwen-content.ts',
+        distJs: 'content-scripts/qwen-content.js',
+        matches: ['https://chat.qwen.ai/*'],
+        world: 'ISOLATED',
+        runAt: 'document_idle',
+        css: [NATIVE_COMPOSER_CSS_DIST],
+        allFrames: true,
+        persistAcrossSessions: true,
+      },
+    ],
+    dnrRules: [{ ruleId: 7, host: 'chat.qwen.ai' }],
+  },
 }
 
 export const PLATFORM_PERMISSION_LIST: readonly PlatformPermissionSpec[] =

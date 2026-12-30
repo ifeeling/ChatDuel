@@ -12,6 +12,8 @@ Chrome 扩展，用来在一个页面里同时对比多个 AI 的回答。它不
 - Gemini
 - 豆包（Doubao）
 - DeepSeek
+- Kimi
+- Qwen（国际版）
 
 同一时间最多可同时显示 **3 个面板**。
 
@@ -24,10 +26,10 @@ Chrome 扩展，用来在一个页面里同时对比多个 AI 的回答。它不
 
 ## 主要功能
 
-- **多 AI 同屏**：当前支持 ChatGPT、Claude、Gemini、豆包、DeepSeek，最多同时显示 3 个面板。
+- **多 AI 同屏**：当前支持 ChatGPT、Claude、Gemini、豆包、DeepSeek、Kimi、Qwen（国际版），最多同时显示 3 个面板。
 - **共用输入框**：在底部输入一次，可以同时发送到启用的 AI。
 - **待发送问题管理**：等待 AI 回答时，可在问题真正发送前编辑、删除并调整顺序。待发送问题可以带一个附件，并在发送前查看、移除或替换；列表内附件合计上限为 50MB。没有待发送问题时，该区域会自动隐藏。
-- **指定目标**：输入 `@chatgpt`、`@claude`、`@gemini`、`@doubao`、`@deepseek` 或使用 @ 候选，只发给指定 AI。
+- **指定目标**：输入 `@chatgpt`、`@claude`、`@gemini`、`@doubao`、`@deepseek`、`@kimi`、`@qwen` 或使用 @ 候选，只发给指定 AI。
 - **面板管理**：每个 AI 标题栏可以切换或关闭当前位置的 AI；底部"添加 AI"可以把隐藏的 AI 加回来。如果目标 AI 已经显示，则交换两个面板位置。
 - **附件**：图片、TXT、CSV 会内联进文字发送；Markdown、HTML、PDF、Word、Excel 会作为真实文件上传。其它/未识别的文件类型也会自动尝试上传（先直塞输入框，不行再试粘贴），目标平台确实不支持才会退回人工上传；可执行/脚本文件（`.exe`/`.sh` 等）一律直接拒绝。
 - **转发**：从某个 AI 的历史回答里选择一条或多条，转发给其它 AI 解读。
@@ -43,7 +45,7 @@ Chrome 扩展，用来在一个页面里同时对比多个 AI 的回答。它不
 | 功能 | 记录内容 | 主要用途 |
 | --- | --- | --- |
 | 记录 | 用户问题、实际发送内容、附件、AI 回复 | 回看每轮结果、单块复制、复制/导出 Markdown、总结、转发 |
-| 官网会话 | ChatGPT / Gemini / 豆包 / DeepSeek / Claude 官方会话 URL、当时显示的 AI 状态 | 还原面板并打开旧对话继续聊 |
+| 官网会话 | ChatGPT / Gemini / 豆包 / DeepSeek / Claude / Kimi / Qwen（国际版）官方会话 URL、当时显示的 AI 状态 | 还原面板并打开旧对话继续聊 |
 
 简单说：想看之前某一轮 AI 回答，用"记录"；想回到官网上的旧对话继续聊，用"官网会话"。
 
@@ -54,7 +56,7 @@ Chrome 扩展，用来在一个页面里同时对比多个 AI 的回答。它不
 ## 免责声明与限制
 
 - **不是 API 聚合器**：ChatDuel 不需要也不使用任何 API Key，它驱动的是你已经登录的官方网页。
-- **无关联关系**：ChatDuel 是一个独立的开源项目，与 OpenAI、Google、Anthropic、字节跳动、DeepSeek 等任何 AI 厂商均无隶属、授权或背书关系。
+- **无关联关系**：ChatDuel 是一个独立的开源项目，与 OpenAI、Google、Anthropic、字节跳动、DeepSeek、月之暗面、阿里云等任何 AI 厂商均无隶属、授权或背书关系。
 - **兼容性说明**：ChatDuel 依赖各 AI 厂商的官方网页界面，厂商未来的界面更新、DOM 改动、登录流程变更或内容安全策略（CSP）调整，都可能导致扩展暂时失效。我们会随反馈尽快修复，但无法保证不间断运行。
 
 ## 权限说明
@@ -66,10 +68,11 @@ ChatDuel 只申请必要的权限：
 | `storage` | 本地保存你的记录、官网会话和设置。 |
 | `unlimitedStorage` | 允许保存较长的对话历史和较大附件，避免触及浏览器默认存储上限。 |
 | `tabs` | 识别当前打开了哪个 AI 站点并驱动对应面板。 |
-| `declarativeNetRequest` | 用于让扩展在官方站点上正常工作（例如针对特定平台做 cookie / 请求头调整）。 |
+| `declarativeNetRequest` | 仅在用户主动打开 ChatDuel 且已授权对应站点时，按需调整官方网页嵌入响应头。 |
 | `alarms` | 定期刷新远程选择器配置。 |
+| `scripting` | 仅在你按需授权某个 AI 站点后，动态注册对应内容脚本（不再使用静态全量注入）。 |
 
-主机权限仅限各 AI 官网，外加 `https://chatduel.ifeeling.app/*`（项目自己的官网，用于拉取选择器更新），不申请 `<all_urls>`。
+必填主机权限仅限 `https://chatduel.ifeeling.app/*`（配置与可选提示词优化接口）和 `https://api.github.com/*`（手动检查更新）。各 AI 官网域名全部放在 `optional_host_permissions` 中按需申请，不申请 `<all_urls>`。
 
 ## 开发
 

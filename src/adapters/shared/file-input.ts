@@ -73,13 +73,15 @@ export interface AttachImageOptions {
   candidates?: string[]
   /** 转发给 findFileInput 的递归开关。默认 true。 */
   recurseIframes?: boolean
+  /** 赋值 input.files 后是否在 change 前额外派发 input 事件。默认 false（保持既有平台行为）。 */
+  dispatchInputEvent?: boolean
 }
 
 // maxMs：找不到文件输入框时的最长重试等待。默认 5000ms，兼容 chatgpt / gemini / claude
 // 等「点完按钮才出现」输入框的平台；传入 0 则只尝试一次、立即返回（豆包走粘贴兜底，无需等待）。
 // candidates / recurseIframes 原样转发给 findFileInput，便于各平台恢复原版查找行为。
 export async function attachImageToFileInput(file: File, options: AttachImageOptions = {}): Promise<boolean> {
-  const { maxMs = 5000, candidates, recurseIframes } = options
+  const { maxMs = 5000, candidates, recurseIframes, dispatchInputEvent = false } = options
   const deadline = Date.now() + maxMs
   for (;;) {
     const input = findFileInput({ candidates, recurseIframes })
@@ -92,6 +94,9 @@ export async function attachImageToFileInput(file: File, options: AttachImageOpt
         // 真实浏览器的 DataTransfer.files 即 FileList，赋值直接成功；
         // 个别环境（如 jsdom）的 setter 要求严格 FileList，用 defineProperty 兜底挂载。
         Object.defineProperty(input, 'files', { value: dt.files, configurable: true })
+      }
+      if (dispatchInputEvent) {
+        input.dispatchEvent(new Event('input', { bubbles: true }))
       }
       input.dispatchEvent(new Event('change', { bubbles: true }))
       return true

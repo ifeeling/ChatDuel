@@ -345,16 +345,27 @@ const dict: Record<UserLanguage, Dict> = {
     'versionCheck.goGitHub': '去 GitHub',
     'versionCheck.goStore': '去应用市场',
     'versionCheck.storeReviewHint': '新版本可能在审核中',
+    'site.name.chatgpt': 'ChatGPT',
+    'site.name.gemini': 'Gemini',
+    'site.name.doubao': '豆包',
+    'site.name.deepseek': 'DeepSeek',
+    'site.name.claude': 'Claude',
+    'site.name.kimi': 'Kimi',
+    'site.name.qwen': 'Qwen（国际版）',
     'site.owner.chatgpt': 'OpenAI',
     'site.owner.gemini': 'Google',
     'site.owner.doubao': '字节跳动',
     'site.owner.deepseek': '深度求索',
     'site.owner.claude': 'Anthropic',
+    'site.owner.kimi': '月之暗面',
+    'site.owner.qwen': '阿里云',
     'site.open.chatgpt': '打开 ChatGPT',
     'site.open.gemini': '打开 Gemini',
     'site.open.doubao': '打开豆包',
     'site.open.deepseek': '打开 DeepSeek',
     'site.open.claude': '打开 Claude',
+    'site.open.kimi': '打开 Kimi',
+    'site.open.qwen': '打开 Qwen（国际版）',
     'settings.promptLead': '修改发送给目标 AI 的提示词',
     'settings.promptOptimizationTitle': '提示词优化',
     'settings.promptOptimizationHelp': '开启后可以在共享输入框把简单描述一键改写成更详细的提示词。',
@@ -765,16 +776,27 @@ const dict: Record<UserLanguage, Dict> = {
     'versionCheck.goGitHub': 'Go to GitHub',
     'versionCheck.goStore': 'Go to store',
     'versionCheck.storeReviewHint': 'The new version may still be under review',
+    'site.name.chatgpt': 'ChatGPT',
+    'site.name.gemini': 'Gemini',
+    'site.name.doubao': 'Doubao',
+    'site.name.deepseek': 'DeepSeek',
+    'site.name.claude': 'Claude',
+    'site.name.kimi': 'Kimi',
+    'site.name.qwen': 'Qwen',
     'site.owner.chatgpt': 'OpenAI',
     'site.owner.gemini': 'Google',
     'site.owner.doubao': 'ByteDance',
     'site.owner.deepseek': 'DeepSeek',
     'site.owner.claude': 'Anthropic',
+    'site.owner.kimi': 'Moonshot AI',
+    'site.owner.qwen': 'Alibaba Cloud',
     'site.open.chatgpt': 'Open ChatGPT',
     'site.open.gemini': 'Open Gemini',
     'site.open.doubao': 'Open Doubao',
     'site.open.deepseek': 'Open DeepSeek',
     'site.open.claude': 'Open Claude',
+    'site.open.kimi': 'Open Kimi',
+    'site.open.qwen': 'Open Qwen',
     'settings.promptLead': 'Edit the prompts sent to target AIs',
     'settings.promptOptimizationTitle': 'Prompt optimization',
     'settings.promptOptimizationHelp': 'When enabled, turn a short description into a more detailed prompt with one click in the shared input box.',
@@ -1028,6 +1050,12 @@ const dict: Record<UserLanguage, Dict> = {
 
 export function t(language: UserLanguage, key: string): string {
   return dict[language]?.[key] ?? (language === 'zh-CN' ? undefined : dict['en-US'][key]) ?? dict['zh-CN'][key] ?? key
+}
+
+export function getPlatformDisplayName(language: UserLanguage, platform: string, fallback?: string): string {
+  const key = `site.name.${platform}`
+  const localized = t(language, key)
+  return localized !== key ? localized : (fallback ?? platform)
 }
 
 export function isSupportedLanguage(value: unknown): value is UserLanguage {

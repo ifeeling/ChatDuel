@@ -55,7 +55,7 @@ import {
   type UserPromptTemplates,
   type UserSettings,
 } from '../lib/user-settings'
-import { t, type UserLanguage } from '../lib/i18n'
+import { getPlatformDisplayName, t, type UserLanguage } from '../lib/i18n'
 import {
   getAllPlatformPermissions,
   hasPlatformPermission,
@@ -282,9 +282,13 @@ function getUnauthorizedActivePlatforms(): AIPlatform[] {
   return activePlatforms().filter((platform) => !isPlatformAuthorized(platform))
 }
 
+function platformLabel(platform: AIPlatform, language: UserLanguage = userSettings.language): string {
+  return getPlatformDisplayName(language, platform, getPlatformMeta(platform)?.label ?? platform)
+}
+
 function formatPlatformLabels(platforms: readonly AIPlatform[]): string {
   const sep = userSettings.language === 'zh-CN' ? '、' : ', '
-  return platforms.map((platform) => getPlatformMeta(platform)?.label ?? platform).join(sep)
+  return platforms.map((platform) => platformLabel(platform)).join(sep)
 }
 
 function renderPermissionBanner() {
@@ -305,7 +309,7 @@ function renderPermissionBanner() {
 function renderPanelAuthOverlay(platform: AIPlatform) {
   const overlay = document.querySelector<HTMLElement>(`.panel-auth-overlay[data-platform="${platform}"]`)
   if (!overlay) return
-  const label = getPlatformMeta(platform)?.label ?? platform
+  const label = platformLabel(platform)
   const titleEl = overlay.querySelector<HTMLElement>('.panel-auth-title')
   const descEl = overlay.querySelector<HTMLElement>('.panel-auth-desc')
   const btnEl = overlay.querySelector<HTMLButtonElement>('.panel-auth-grant-btn')
@@ -501,7 +505,7 @@ const panelExpandController = createPanelExpandController({
   bannerCopyEl: panelExpandBannerCopy,
   bannerRestoreBtn: btnPanelExpandRestore,
   getActivePlatforms: activePlatforms,
-  getPlatformLabel: (platform) => getPlatformMeta(platform)?.label ?? platform,
+  getPlatformLabel: (platform) => platformLabel(platform),
   getText: () => ({
     expandTitle: t(userSettings.language, 'panel.expandTitle'),
     restoreTitle: t(userSettings.language, 'panel.restoreTitle'),
@@ -610,6 +614,15 @@ function applyStaticUiLanguage(language: UserLanguage) {
   document.querySelectorAll<HTMLElement>('[data-site-owner]').forEach((owner) => {
     const platform = owner.dataset.siteOwner
     if (platform) owner.textContent = t(language, `site.owner.${platform}`)
+  })
+  document.querySelectorAll<HTMLElement>('[data-site-name]').forEach((nameEl) => {
+    const platform = nameEl.dataset.siteName as AIPlatform | undefined
+    if (platform) nameEl.textContent = platformLabel(platform, language)
+  })
+  document.querySelectorAll<HTMLElement>('.panel[data-platform]').forEach((panel) => {
+    const platform = panel.dataset.platform as AIPlatform | undefined
+    const titleEl = panel.querySelector<HTMLElement>('.panel-title')
+    if (platform && titleEl) titleEl.textContent = platformLabel(platform, language)
   })
   document.querySelectorAll<HTMLElement>('[data-site-note]').forEach((note) => {
     const key = note.dataset.siteNote
@@ -900,10 +913,10 @@ function renderQueue() {
       emptyContent: t(userSettings.language, 'queue.emptyContent'),
       attachmentsTooLarge: t(userSettings.language, 'queue.attachmentsTooLarge'),
     },
-    platformLabel: (platform) => getPlatformMeta(platform)?.label ?? platform,
+    platformLabel: (platform) => platformLabel(platform),
     editablePlatforms: platformsWithCapability('supportsText').map((platform) => ({
       key: platform,
-      label: getPlatformMeta(platform)?.label ?? platform,
+      label: platformLabel(platform),
     })),
     canStop: currentSendLock?.status === 'waiting'
       && currentSendLock.phase === 'waiting-response',
@@ -1141,7 +1154,7 @@ const questionSendCoordinator = createQuestionSendCoordinator({
   isDiagnosticEnabled: () => userSettings.diagnosticEnabled,
   isPlatformEnabled: (platform) => !!userSettings.enabledPlatforms[platform],
   supportsEmbed: (platform) => getPlatformCapabilities(platform).supportsEmbed,
-  getPlatformLabel: (platform) => getPlatformMeta(platform)?.label ?? platform,
+  getPlatformLabel: (platform) => platformLabel(platform),
   getRiskFindingLabel: (type) => t(userSettings.language, RISK_FINDING_LABEL_KEYS[type]),
   getPlatformOrder: () => userSettings.platformOrder,
   compactConversationTitle: (title) => compactText(title, 90),
@@ -1519,7 +1532,7 @@ function buildHealthCheckRow(result: PlatformHealthCheckResult): HTMLElement {
   icon.textContent = meta?.icon ?? ''
   const name = document.createElement('span')
   name.className = 'site-name'
-  name.textContent = meta?.label ?? result.platform
+  name.textContent = platformLabel(result.platform)
   head.append(icon, name)
   row.appendChild(head)
 
@@ -2151,7 +2164,7 @@ function renderChips() {
     icon.className = 'at-chip-icon'
     icon.textContent = meta.icon
     const label = document.createElement('span')
-    label.textContent = `@${meta.label}`
+    label.textContent = `@${platformLabel(p)}`
     const remove = document.createElement('span')
     remove.className = 'at-chip-remove'
     remove.title = t(userSettings.language, 'at.remove')
@@ -2203,7 +2216,7 @@ function renderAtPopup() {
     item.innerHTML =
       `<span class="at-popup-key">${key ?? ' '}</span>` +
       `<span class="at-popup-icon">${meta.icon}</span>` +
-      `<span class="at-popup-label">${meta.label}</span>`
+      `<span class="at-popup-label">${platformLabel(meta.key)}</span>`
     item.addEventListener('mouseenter', () => {
       atPopupIndex = idx
       updateAtPopupActive()
@@ -2340,7 +2353,7 @@ const MAX_TRANSFER_LENGTH = 50_000
  */
 async function onTransfer(sourceKey: AIPlatform) {
   if (!getPlatformCapabilities(sourceKey).supportsLastResponse) {
-    showToast(uiText('transfer.unsupportedSource', { sourceLabel: getPlatformMeta(sourceKey)?.label ?? sourceKey }), 'warn')
+    showToast(uiText('transfer.unsupportedSource', { sourceLabel: platformLabel(sourceKey) }), 'warn')
     return
   }
 
@@ -2376,7 +2389,7 @@ function renderTransferTargets(sourceKey: AIPlatform, candidates: AIPlatform[]) 
     checkbox.checked = index === 0
 
     const text = document.createElement('span')
-    text.textContent = meta?.label ?? platform
+    text.textContent = platformLabel(platform)
 
     item.append(checkbox, text)
     transferTargetList.appendChild(item)
@@ -2390,7 +2403,7 @@ function selectedTransferTargets(): AIPlatform[] {
 
 function formatTransferTargetLabels(targets: AIPlatform[]): string {
   return targets
-    .map((target) => getPlatformMeta(target)?.label ?? target)
+    .map((target) => platformLabel(target))
     .join(userSettings.language === 'zh-CN' ? '、' : ', ')
 }
 
@@ -2402,7 +2415,7 @@ async function executeTransferToTargets(sourceKey: AIPlatform, targetKeys: AIPla
 
 async function openTransferDialog(sourceKey: AIPlatform, candidates: AIPlatform[]) {
   transferSourcePlatform = sourceKey
-  const sourceLabel = getPlatformMeta(sourceKey)?.label ?? sourceKey
+  const sourceLabel = platformLabel(sourceKey)
   transferTitle.textContent = uiText('transfer.dialogTitle', { sourceLabel })
   transferOverlay.hidden = false
   transferList.innerHTML = ''
@@ -2493,7 +2506,7 @@ function updateTransferSelectedCount() {
 function renderTransferPreview() {
   transferPreview.innerHTML = ''
   const sourceKey = transferSourcePlatform
-  const sourceLabel = sourceKey ? getPlatformMeta(sourceKey)?.label ?? sourceKey : t(userSettings.language, 'transfer.title')
+  const sourceLabel = sourceKey ? platformLabel(sourceKey) : t(userSettings.language, 'transfer.title')
   const selected = selectedTransferSourceOptions()
   if (selected.length === 0) {
     const empty = document.createElement('div')
@@ -2530,7 +2543,7 @@ async function onSendTransferSelection() {
     showToast(uiText('transfer.needSelection'), 'warn')
     return
   }
-  const sourceLabel = getPlatformMeta(transferSourcePlatform)?.label ?? transferSourcePlatform
+  const sourceLabel = platformLabel(transferSourcePlatform)
   const content = buildTransferContent(selected, sourceLabel)
   const source = transferSourcePlatform
   closeTransferDialog()
@@ -2595,13 +2608,13 @@ async function executeTransfer(sourceKey: AIPlatform, targetKey: AIPlatform, sel
     }
 
     // 5. 渲染模板
-    const fromLabel = getPlatformMeta(sourceKey)?.label ?? sourceKey
+    const fromLabel = platformLabel(sourceKey)
     const prompt = renderTemplate(userSettings.promptTemplates.transfer, { fromLabel, content: finalContent })
 
     // 6. 发送到目标
     showToast(uiText('transfer.sendingToast', {
       fromLabel,
-      targetLabel: getPlatformMeta(targetKey)?.label ?? targetKey,
+      targetLabel: platformLabel(targetKey),
     }), 'info', 2000)
     void platformCommunication.writeAndSend(targetKey, { text: prompt })
   } catch (e) {
@@ -2647,7 +2660,7 @@ function responseLabel(response?: SessionResponse): string {
 
 function summarizeSessionTargetsForUi(session: Session): string {
   return session.targetPlatforms
-    .map((platform) => `${getPlatformMeta(platform)?.label ?? platform} ${responseLabel(session.responses[platform])}`)
+    .map((platform) => `${platformLabel(platform)} ${responseLabel(session.responses[platform])}`)
     .join(' / ')
 }
 
@@ -2816,7 +2829,7 @@ function appendHistoryResponseColumns(session: Session) {
   const wrapper = document.createElement('div')
   wrapper.className = 'history-response-columns'
   for (const platform of session.targetPlatforms) {
-    const label = getPlatformMeta(platform)?.label ?? platform
+    const label = platformLabel(platform)
     const response = session.responses[platform]
     const text = response?.status === 'captured' && response.text.trim()
       ? formatCapturedMarkdownText(normalizeCapturedResponse(platform, response.text))
@@ -2846,7 +2859,7 @@ function summaryStatusLabel(status: SessionSummary['status']): string {
 
 // 正常历史只显示当前状态与重试次数（AC11）；逐次尝试明细保留在诊断里，不在这里展示。
 function formatSummaryHistoryInfo(summary: SessionSummary): string {
-  const targetLabel = getPlatformMeta(summary.target)?.label ?? summary.target
+  const targetLabel = platformLabel(summary.target)
   const modeLabel = summaryModeLabelText(summary.mode)
   const sourceCount = summary.sourceSessionIds.length
   return [
@@ -2965,7 +2978,7 @@ function closeHistory() {
 
 function conversationPlatformLabels(entry: ConversationEntry): string {
   return entry.enabledPlatforms
-    .map((platform) => getPlatformMeta(platform)?.label ?? platform)
+    .map((platform) => platformLabel(platform))
     .join(' / ')
 }
 
@@ -3130,7 +3143,7 @@ function renderSummaryTargets() {
   for (const platform of platformsWithCapability('supportsText')) {
     const option = document.createElement('option')
     option.value = platform
-    option.textContent = getPlatformMeta(platform)?.label ?? platform
+    option.textContent = platformLabel(platform)
     summaryTargetSelect.appendChild(option)
   }
   const preferred = pickSummaryTarget()
@@ -3231,7 +3244,7 @@ function renderSummarySourceOptions() {
       renderSummaryPreview()
     })
     const text = document.createElement('span')
-    text.textContent = getPlatformMeta(platform)?.label ?? platform
+    text.textContent = platformLabel(platform)
     label.append(input, text)
     summarySourceList.appendChild(label)
   }
@@ -3269,7 +3282,7 @@ function renderSummaryPreview() {
     }
     for (const platform of session.targetPlatforms) {
       if (!selectedSummaryPlatforms.has(platform)) continue
-      const label = getPlatformMeta(platform)?.label ?? platform
+      const label = platformLabel(platform)
       const response = session.responses[platform]
       const text = response?.status === 'captured' && response.text.trim()
         ? response.text
@@ -3380,7 +3393,7 @@ async function onGenerateSummary() {
 
   const mode = summaryModeSelect.value as SummaryMode
   const prompt = buildSummaryPrompt(userSettings.promptTemplates[SUMMARY_MODE_TEMPLATE_KEYS[mode]], sessions, {
-    targetLabel: getPlatformMeta(target)?.label ?? target,
+    targetLabel: platformLabel(target),
     mode,
     modeLabel: summaryModeLabelText(mode),
     includedPlatforms,
@@ -3428,7 +3441,7 @@ async function onGenerateSummary() {
       },
       onSendConfirmed: () => {
         showToast(
-          uiText('summary.sent', { targetLabel: getPlatformMeta(target)?.label ?? target }),
+          uiText('summary.sent', { targetLabel: platformLabel(target) }),
           'success',
           1800,
         )
@@ -3656,7 +3669,7 @@ async function retrySummaryTask(summaryId: string) {
       ),
     onSendConfirmed: () => {
       showToast(
-        uiText('summary.sent', { targetLabel: getPlatformMeta(target)?.label ?? target }),
+        uiText('summary.sent', { targetLabel: platformLabel(target) }),
         'success',
         1800,
       )
@@ -3835,7 +3848,7 @@ function appendPanelMenuItem(platform: AIPlatform, active: boolean, statusText: 
   const icon = document.createElement('span')
   icon.textContent = meta?.icon ?? ''
   const label = document.createElement('span')
-  label.textContent = meta?.label ?? platform
+  label.textContent = platformLabel(platform)
   const status = document.createElement('span')
   status.className = 'switch-menu-status'
   status.textContent = statusText

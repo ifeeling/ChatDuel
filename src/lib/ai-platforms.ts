@@ -36,7 +36,7 @@ export interface AIPlatformCapabilities {
 
 export const MIN_ACTIVE_PLATFORMS = 2
 export const MAX_ACTIVE_PLATFORMS = 3
-export const SUPPORTED_PLATFORMS: AIPlatform[] = ['chatgpt', 'gemini', 'doubao', 'deepseek', 'claude']
+export const SUPPORTED_PLATFORMS: AIPlatform[] = ['chatgpt', 'gemini', 'doubao', 'deepseek', 'claude', 'kimi', 'qwen']
 
 /** 元数据表(key 必须跟 types/index.ts AIPlatform 联合一致) */
 export const AI_PLATFORMS: Record<AIPlatform, AIPlatformMeta> = {
@@ -93,6 +93,30 @@ export const AI_PLATFORMS: Record<AIPlatform, AIPlatformMeta> = {
     label: 'Claude',
     icon: '✺',
     url: 'https://claude.ai/',
+    capabilities: {
+      supportsEmbed: true,
+      supportsText: true,
+      supportsImageUpload: true,
+      supportsLastResponse: true,
+    },
+  },
+  kimi: {
+    key: 'kimi',
+    label: 'Kimi',
+    icon: 'K',
+    url: 'https://www.kimi.com/',
+    capabilities: {
+      supportsEmbed: true,
+      supportsText: true,
+      supportsImageUpload: true,
+      supportsLastResponse: true,
+    },
+  },
+  qwen: {
+    key: 'qwen',
+    label: 'Qwen（国际版）',
+    icon: 'Q',
+    url: 'https://chat.qwen.ai/',
     capabilities: {
       supportsEmbed: true,
       supportsText: true,
