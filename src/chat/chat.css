@@ -1471,6 +1471,7 @@ body { overflow: hidden; }
   font-weight: 500;
   white-space: nowrap;
   border: 1px solid var(--border);
+  cursor: help;
 }
 .site-perm-badge[data-granted="true"] {
   color: #6ee7a0;

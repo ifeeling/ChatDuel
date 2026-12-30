@@ -35,7 +35,20 @@ export const KIMI_SELECTOR_VERSION = selectorsJson.version
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-const KIMI_THINKING_ANCESTOR_SELECTOR = '[class*="think" i], [class*="thought" i], [class*="reasoning" i], details'
+const KIMI_THINKING_ANCESTOR_SELECTOR = [
+  '.process-flow__header',
+  '.process-flow__section',
+  '.thinking-container',
+  '[class*="thinking-container" i]',
+  '[class*="thinking-content" i]',
+  '[class*="thinking-box" i]',
+  '[class*="thought-container" i]',
+  '[class*="thought-content" i]',
+  '[class*="thought-box" i]',
+  '[class*="think-summary" i]',
+  '[class*="reasoning" i]',
+  'details',
+].join(', ')
 const KIMI_NOISE_SELECTOR = [
   KIMI_THINKING_ANCESTOR_SELECTOR,
   '[role="toolbar"]',
@@ -46,6 +59,8 @@ const KIMI_ACTION_BAR_SELECTOR = [
   '[role="toolbar"]',
   '[class*="action-bar" i]',
   '[class*="segment-assistant-actions" i]',
+  'button.speech-button',
+  'button[aria-label*="朗读"]',
   'button[aria-label*="复制"]',
   'button[aria-label*="Copy" i]',
   'button[aria-label*="重新生成"]',
@@ -93,14 +108,36 @@ function readEditableText(el: HTMLElement): string {
   return (el.textContent ?? '').replace(/\u200b/g, '')
 }
 
-function tryExecCommandInsert(el: HTMLElement, text: string): boolean {
+function isLexicalEditor(el: HTMLElement): boolean {
+  return el.getAttribute('data-lexical-editor') === 'true'
+}
+
+async function waitForEditableTextMatch(el: HTMLElement, text: string, maxMs = 400): Promise<boolean> {
+  const start = Date.now()
+  while (Date.now() - start < maxMs) {
+    const current = readEditableText(el)
+    if (text.length === 0 ? current.trim() === '' : current.includes(text)) return true
+    await sleep(25)
+  }
+  return false
+}
+
+async function tryExecCommandInsert(el: HTMLElement, text: string): Promise<boolean> {
   if (typeof document.execCommand !== 'function') return false
   try {
     selectAllEditableContents(el)
     const ok = document.execCommand('insertText', false, text)
     if (!ok) return false
     const current = readEditableText(el)
-    return text.length === 0 ? current.trim() === '' : current.includes(text)
+    if (text.length === 0 ? current.trim() === '' : current.includes(text)) return true
+    // 真机实测（#53 M2B）：Kimi 使用 Lexical 编辑器（data-lexical-editor="true"），
+    // execCommand('insertText') 会同步返回 true，但 DOM 文本要等异步 reconciler 提交后才出现；
+    // 此时绝不能立即重跑第二遍 execCommand，否则会双写两遍。
+    if (isLexicalEditor(el)) {
+      await waitForEditableTextMatch(el, text, 400)
+      return true
+    }
+    return false
   } catch {
     return false
   }
@@ -109,24 +146,24 @@ function tryExecCommandInsert(el: HTMLElement, text: string): boolean {
 /**
  * Kimi 专用单遍写入：
  * 1) 优先无 focus 执行单遍 document.execCommand('insertText')，严禁补发带 data: text 的 InputEvent（防双写）；
- * 2) 若未生效，再防滚动 focus 一次后重跑单遍 execCommand；
+ * 2) 若未生效且非 Lexical 已接收态，再防滚动 focus 一次后重跑单遍 execCommand；
  * 3) 若 execCommand 不可用（如 jsdom 单测），降级写 textContent 并派发普通 Event('input')（不带 data）。
  */
-function writeKimiComposer(el: HTMLElement, text: string): void {
+async function writeKimiComposer(el: HTMLElement, text: string): Promise<void> {
   if (el instanceof HTMLTextAreaElement) {
     writeNativeTextareaValue(el, text)
     el.dispatchEvent(new Event('change', { bubbles: true }))
     return
   }
 
-  if (tryExecCommandInsert(el, text)) return
+  if (await tryExecCommandInsert(el, text)) return
 
   try {
     el.focus({ preventScroll: true })
   } catch {
     // 跨源 iframe 可能拦截主动 focus
   }
-  if (tryExecCommandInsert(el, text)) return
+  if (await tryExecCommandInsert(el, text)) return
 
   el.textContent = text
   el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -281,7 +318,7 @@ export function createKimiAdapter(selectorOverrides?: SelectorOverrideMap): AIAd
     async writeText(text: string) {
       const box = locateComposerInput(S.inputBox)
       if (!box) throw new Error('kimi input box not found')
-      writeKimiComposer(box, text)
+      await writeKimiComposer(box, text)
     },
 
     async triggerSend() {
@@ -320,7 +357,7 @@ export function createKimiAdapter(selectorOverrides?: SelectorOverrideMap): AIAd
         inputCharacterCount,
       })
       try {
-        writeKimiComposer(box, text)
+        await writeKimiComposer(box, text)
       } catch {
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'input-write', stage: 'failed', eventStatus: 'failed',

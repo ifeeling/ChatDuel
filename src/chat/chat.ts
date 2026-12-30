@@ -314,7 +314,7 @@ function renderPanelAuthOverlay(platform: AIPlatform) {
   const descEl = overlay.querySelector<HTMLElement>('.panel-auth-desc')
   const btnEl = overlay.querySelector<HTMLButtonElement>('.panel-auth-grant-btn')
   if (titleEl) titleEl.textContent = uiText('permission.overlay.title', { label })
-  if (descEl) descEl.textContent = t(userSettings.language, 'permission.overlay.desc')
+  if (descEl) descEl.textContent = uiText('permission.overlay.desc', { label })
   if (btnEl) btnEl.textContent = t(userSettings.language, 'permission.overlay.grantButton')
   const shouldShow = !!userSettings.enabledPlatforms[platform] && !isPlatformAuthorized(platform)
   overlay.hidden = !shouldShow
@@ -327,6 +327,9 @@ function renderSitePermissionBadges() {
     const granted = isPlatformAuthorized(platform)
     badge.dataset.granted = granted ? 'true' : 'false'
     badge.textContent = t(userSettings.language, granted ? 'permission.badge.granted' : 'permission.badge.ungranted')
+    const badgeTitle = t(userSettings.language, granted ? 'permission.badge.grantedTitle' : 'permission.badge.ungrantedTitle')
+    badge.title = badgeTitle
+    badge.setAttribute('aria-label', badgeTitle)
   })
 }
 
@@ -623,6 +626,9 @@ function applyStaticUiLanguage(language: UserLanguage) {
     const platform = panel.dataset.platform as AIPlatform | undefined
     const titleEl = panel.querySelector<HTMLElement>('.panel-title')
     if (platform && titleEl) titleEl.textContent = platformLabel(platform, language)
+    if (platform && userSettings.enabledPlatforms[platform] && !isPlatformAuthorized(platform)) {
+      setStatus(platform, 'warn', t(language, 'panel.status.unauthorized'))
+    }
   })
   document.querySelectorAll<HTMLElement>('[data-site-note]').forEach((note) => {
     const key = note.dataset.siteNote
