@@ -2718,7 +2718,7 @@ body { overflow: hidden; }
 }
 .summary-item {
   display: grid;
-  grid-template-columns: 22px 1fr;
+  grid-template-columns: 22px minmax(0, 1fr);
   gap: 10px;
   width: 100%;
   padding: 10px 12px;
@@ -2726,6 +2726,9 @@ body { overflow: hidden; }
   border: 1px solid transparent;
   border-radius: 6px;
   cursor: pointer;
+}
+.summary-item > span {
+  min-width: 0;
 }
 .summary-item:hover,
 .summary-item:has(input:checked) {
@@ -2746,6 +2749,9 @@ body { overflow: hidden; }
 .summary-item-meta,
 .summary-item-targets {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
