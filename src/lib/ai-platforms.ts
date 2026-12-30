@@ -35,7 +35,7 @@ export interface AIPlatformCapabilities {
 }
 
 export const MIN_ACTIVE_PLATFORMS = 2
-export const MAX_ACTIVE_PLATFORMS = 3
+export const MAX_ACTIVE_PLATFORMS = 6
 export const SUPPORTED_PLATFORMS: AIPlatform[] = ['chatgpt', 'gemini', 'doubao', 'deepseek', 'claude', 'kimi']
 
 /** 元数据表(key 必须跟 types/index.ts AIPlatform 联合一致) */
@@ -116,23 +116,26 @@ export const AI_PLATFORMS: Record<AIPlatform, AIPlatformMeta> = {
 
 /**
  * 前台实际打开的 AI 面板(从 DOM 派生)。
- * 顺序:HTML 里 <section class="panel" data-platform="..."> 出现的顺序。
+ * 顺序:优先按 CSS style.order 数值升序排列,未设置或非法时回退 DOM 原始下标(domIndex)。
  * 过滤掉:不在 AI_PLATFORMS 元数据表里的(防止 HTML 写了未注册的 key)。
  */
 export function activePlatforms(): AIPlatform[] {
   if (typeof document === 'undefined') return []
   const panels = document.querySelectorAll<HTMLElement>('.panel[data-platform]')
-  const result: AIPlatform[] = []
+  const entries: Array<{ key: AIPlatform; order: number; domIndex: number }> = []
   const seen = new Set<string>()
-  panels.forEach((el) => {
+  panels.forEach((el, domIndex) => {
     if (el.hidden) return
     const k = el.dataset.platform
     if (!k || seen.has(k)) return
     if (!(k in AI_PLATFORMS)) return
     seen.add(k)
-    result.push(k as AIPlatform)
+    const rawOrder = (el.style?.order ?? '').trim()
+    const parsed = rawOrder !== '' && Number.isFinite(Number(rawOrder)) ? Number(rawOrder) : domIndex
+    entries.push({ key: k as AIPlatform, order: parsed, domIndex })
   })
-  return result
+  entries.sort((a, b) => a.order - b.order || a.domIndex - b.domIndex)
+  return entries.map((item) => item.key)
 }
 
 /**

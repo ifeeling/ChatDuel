@@ -1,5 +1,5 @@
 import type { AIPlatform } from '../types'
-import { MIN_ACTIVE_PLATFORMS, SUPPORTED_PLATFORMS } from './ai-platforms'
+import { MAX_ACTIVE_PLATFORMS, MIN_ACTIVE_PLATFORMS, SUPPORTED_PLATFORMS } from './ai-platforms'
 import { isSupportedLanguage, SUPPORTED_LANGUAGE_CODES, type UserLanguage } from './i18n'
 import { getDefaultTemplatesForLanguage } from './prompt-template'
 
@@ -13,6 +13,22 @@ export type UserPromptTemplateKey =
 export type UserPromptTemplates = Record<UserPromptTemplateKey, string>
 export type UserPromptTemplateCustomizations = Record<UserPromptTemplateKey, boolean>
 
+export type LayoutPreset4 = 'auto' | '1row'
+export type LayoutPreset5 = 'auto' | '2col'
+export type LayoutPreset6 = 'auto' | '2col'
+
+export interface LayoutPresets {
+  4: LayoutPreset4
+  5: LayoutPreset5
+  6: LayoutPreset6
+}
+
+export const DEFAULT_LAYOUT_PRESETS: LayoutPresets = {
+  4: 'auto',
+  5: 'auto',
+  6: 'auto',
+}
+
 export interface UserSettings {
   enabledPlatforms: Record<AIPlatform, boolean>
   platformOrder: AIPlatform[]
@@ -22,13 +38,16 @@ export interface UserSettings {
   diagnosticNoticeVersionSeen: number
   promptOptimizationEnabled: boolean
   nativeComposerVisible: boolean
+  layoutPresets: LayoutPresets
+  multiGridMemoryHintDismissed: boolean
   promptTemplates: UserPromptTemplates
   promptTemplateCustomizations: UserPromptTemplateCustomizations
 }
 
-type PartialUserSettings = Partial<Omit<UserSettings, 'enabledPlatforms' | 'promptTemplates' | 'promptTemplateCustomizations'>> & {
+export type PartialUserSettings = Partial<Omit<UserSettings, 'enabledPlatforms' | 'layoutPresets' | 'promptTemplates' | 'promptTemplateCustomizations'>> & {
   enabledPlatforms?: Partial<Record<AIPlatform, boolean>>
   platformOrder?: AIPlatform[]
+  layoutPresets?: Partial<LayoutPresets>
   promptTemplates?: Partial<UserPromptTemplates & { summary: string }>
   promptTemplateCustomizations?: Partial<UserPromptTemplateCustomizations>
 }
@@ -265,8 +284,43 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   diagnosticNoticeVersionSeen: 0,
   promptOptimizationEnabled: true,
   nativeComposerVisible: true,
+  layoutPresets: { ...DEFAULT_LAYOUT_PRESETS },
+  multiGridMemoryHintDismissed: false,
   promptTemplates: getDefaultUserPromptTemplates('zh-CN'),
   promptTemplateCustomizations: DEFAULT_PROMPT_CUSTOMIZATIONS,
+}
+
+export function normalizeLayoutPresets(value: Partial<LayoutPresets> | undefined): LayoutPresets {
+  const preset4: LayoutPreset4 = value?.[4] === '1row' ? '1row' : 'auto'
+  const preset5: LayoutPreset5 = value?.[5] === '2col' ? '2col' : 'auto'
+  const preset6: LayoutPreset6 = value?.[6] === '2col' ? '2col' : 'auto'
+  return {
+    4: preset4,
+    5: preset5,
+    6: preset6,
+  }
+}
+
+export function clampEnabledPlatforms(
+  enabledPlatforms: Partial<Record<AIPlatform, boolean>>,
+  platformOrder: readonly AIPlatform[],
+  maxActive: number = MAX_ACTIVE_PLATFORMS,
+): Record<AIPlatform, boolean> {
+  const result = Object.fromEntries(
+    SUPPORTED_PLATFORMS.map((platform) => [platform, enabledPlatforms[platform] === true]),
+  ) as Record<AIPlatform, boolean>
+
+  const normalizedLimit = Math.max(0, maxActive)
+  let kept = 0
+  for (const platform of platformOrder) {
+    if (!SUPPORTED_PLATFORMS.includes(platform) || !result[platform]) continue
+    if (kept < normalizedLimit) {
+      kept += 1
+    } else {
+      result[platform] = false
+    }
+  }
+  return result
 }
 
 function normalizePlatformOrder(order: AIPlatform[] | undefined): AIPlatform[] {
@@ -278,6 +332,11 @@ function normalizePlatformOrder(order: AIPlatform[] | undefined): AIPlatform[] {
     result.push(platform)
   }
   for (const platform of DEFAULT_USER_SETTINGS.platformOrder) {
+    if (seen.has(platform)) continue
+    seen.add(platform)
+    result.push(platform)
+  }
+  for (const platform of SUPPORTED_PLATFORMS) {
     if (seen.has(platform)) continue
     seen.add(platform)
     result.push(platform)
@@ -297,11 +356,14 @@ export function swapPlatformOrder(order: AIPlatform[], from: AIPlatform, to: AIP
 }
 
 function normalizeSettings(value: PartialUserSettings | undefined): UserSettings {
-  const enabledPlatforms = {
-    ...DEFAULT_USER_SETTINGS.enabledPlatforms,
-    ...(value?.enabledPlatforms ?? {}),
-  } as Record<AIPlatform, boolean>
   const platformOrder = normalizePlatformOrder(value?.platformOrder)
+  const rawEnabled = Object.fromEntries(
+    SUPPORTED_PLATFORMS.map((platform) => [
+      platform,
+      value?.enabledPlatforms?.[platform] ?? DEFAULT_USER_SETTINGS.enabledPlatforms[platform],
+    ]),
+  ) as Record<AIPlatform, boolean>
+  const enabledPlatforms = clampEnabledPlatforms(rawEnabled, platformOrder, MAX_ACTIVE_PLATFORMS)
   const language = isSupportedLanguage(value?.language)
     ? value.language
     : getDefaultLanguage()
@@ -351,6 +413,8 @@ function normalizeSettings(value: PartialUserSettings | undefined): UserSettings
     diagnosticEnabled: value?.diagnosticEnabled !== false,
     promptOptimizationEnabled: value?.promptOptimizationEnabled !== false,
     nativeComposerVisible: value?.nativeComposerVisible !== false,
+    layoutPresets: normalizeLayoutPresets(value?.layoutPresets),
+    multiGridMemoryHintDismissed: value?.multiGridMemoryHintDismissed === true,
     diagnosticNoticeVersionSeen: typeof value?.diagnosticNoticeVersionSeen === 'number'
       && Number.isInteger(value.diagnosticNoticeVersionSeen)
       ? Math.max(0, value.diagnosticNoticeVersionSeen)
@@ -374,6 +438,9 @@ export async function saveUserSettings(settings: PartialUserSettings): Promise<U
     enabledPlatforms: settings.enabledPlatforms
       ? { ...(current?.enabledPlatforms ?? {}), ...settings.enabledPlatforms }
       : current?.enabledPlatforms,
+    layoutPresets: settings.layoutPresets
+      ? { ...(current?.layoutPresets ?? {}), ...settings.layoutPresets }
+      : current?.layoutPresets,
     promptTemplates: settings.promptTemplates
       ? { ...(current?.promptTemplates ?? {}), ...settings.promptTemplates }
       : current?.promptTemplates,

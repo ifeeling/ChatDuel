@@ -143,6 +143,7 @@ import {
 } from './prompt-optimization-coordinator'
 import { resizeComposerTextarea } from './composer-resize'
 import { createPanelExpandController } from './panel-expand'
+import { applyPanelGridLayout } from './panel-grid-layout'
 
 // ---------- 版本检查 ----------
 const GITHUB_RELEASES_URL = `https://github.com/${REPO}/releases`
@@ -1217,37 +1218,61 @@ function enabledPlatformKeys(settings: UserSettings = userSettings): AIPlatform[
   return allPlatforms().filter((platform) => settings.enabledPlatforms[platform])
 }
 
-function syncSplitters() {
-  // 只保留每个可见面板（除最后一个可见面板）紧随其后的一条分割线；
-  // 连续隐藏多个面板时，夹在中间的分割线不再叠成粗线。
-  const children = [...panelsContainer.children] as HTMLElement[]
-  const visiblePanels = children.filter((el) => el.classList.contains('panel') && !el.hidden)
-  const kept = new Set<HTMLElement>()
-  visiblePanels.forEach((panel, index) => {
-    if (index === visiblePanels.length - 1) return
-    const next = panel.nextElementSibling
-    if (next instanceof HTMLElement && next.classList.contains('splitter')) kept.add(next)
-  })
-  children.forEach((el) => {
-    if (el.classList.contains('splitter')) el.hidden = !kept.has(el)
-  })
-}
+let panelGridResizeObserver: ResizeObserver | null = null
+let panelGridResizeRaf: number | null = null
+let panelGridWindowResizeHandler: (() => void) | null = null
 
 function applyPanelOrder(order: AIPlatform[]) {
-  const panels = new Map<AIPlatform, HTMLElement>()
-  for (const platform of allPlatforms()) {
-    const panel = platformPanel(platform)
-    if (panel) panels.set(platform, panel)
-  }
-  const splitters = [...panelsContainer.querySelectorAll<HTMLElement>('.splitter')]
-  const orderedPanels = order
-    .map((platform) => panels.get(platform))
-    .filter((panel): panel is HTMLElement => !!panel)
+  const viewportWidth = panelsContainer.getBoundingClientRect().width
+  applyPanelGridLayout(
+    panelsContainer,
+    order,
+    viewportWidth,
+    userSettings.layoutPresets,
+    composer,
+  )
+}
 
-  for (const [index, panel] of orderedPanels.entries()) {
-    panelsContainer.appendChild(panel)
-    const splitter = splitters[index]
-    if (splitter && index < orderedPanels.length - 1) panelsContainer.appendChild(splitter)
+function schedulePanelGridRelayout() {
+  if (panelGridResizeRaf !== null) return
+  const run = () => {
+    panelGridResizeRaf = null
+    applyPanelOrder(userSettings.platformOrder)
+  }
+  if (typeof window.requestAnimationFrame === 'function') {
+    panelGridResizeRaf = window.requestAnimationFrame(run)
+  } else {
+    run()
+  }
+}
+
+function setupPanelGridResizeObserver() {
+  disposePanelGridResizeObserver()
+  if (typeof ResizeObserver === 'function') {
+    panelGridResizeObserver = new ResizeObserver(() => {
+      schedulePanelGridRelayout()
+    })
+    panelGridResizeObserver.observe(panelsContainer)
+    return
+  }
+  panelGridWindowResizeHandler = () => {
+    schedulePanelGridRelayout()
+  }
+  window.addEventListener('resize', panelGridWindowResizeHandler)
+}
+
+function disposePanelGridResizeObserver() {
+  if (panelGridResizeObserver) {
+    panelGridResizeObserver.disconnect()
+    panelGridResizeObserver = null
+  }
+  if (panelGridWindowResizeHandler) {
+    window.removeEventListener('resize', panelGridWindowResizeHandler)
+    panelGridWindowResizeHandler = null
+  }
+  if (panelGridResizeRaf !== null && typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(panelGridResizeRaf)
+    panelGridResizeRaf = null
   }
 }
 
@@ -1257,7 +1282,6 @@ function applyUserSettings(
 ) {
   userSettings = settings
   applyStaticUiLanguage(settings.language)
-  applyPanelOrder(settings.platformOrder)
   for (const p of allPlatforms()) {
     const enabled = settings.enabledPlatforms[p]
     const panel = platformPanel(p)
@@ -1276,7 +1300,7 @@ function applyUserSettings(
     if (!enabled || !getPlatformCapabilities(p).supportsText) atSelected.delete(p)
   }
 
-  syncSplitters()
+  applyPanelOrder(settings.platformOrder)
   if (options?.keepExpandedTarget) {
     panelExpandController.sync({ followReplacement: options.keepExpandedTarget })
   } else {
@@ -1824,6 +1848,8 @@ async function commitSaveSettings(enabledPlatforms: Record<AIPlatform, boolean>)
     diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
     promptOptimizationEnabled: settingPromptOptimizationEnabled.checked,
     nativeComposerVisible: userSettings.nativeComposerVisible,
+    layoutPresets: userSettings.layoutPresets,
+    multiGridMemoryHintDismissed: userSettings.multiGridMemoryHintDismissed,
     promptTemplates: promptTemplateDrafts,
     promptTemplateCustomizations: promptTemplateCustomizationDrafts,
   }
@@ -2094,7 +2120,10 @@ async function onSend() {
 }
 
 bindPendingQuestionPageLifecycle(pendingQuestionQueue, window)
-window.addEventListener('beforeunload', () => questionSendCoordinator.dispose())
+window.addEventListener('beforeunload', () => {
+  disposePanelGridResizeObserver()
+  questionSendCoordinator.dispose()
+})
 
 function stopWaiting() {
   if (!questionSendCoordinator.stopWaiting()) return
@@ -3749,61 +3778,6 @@ function onDrop(e: DragEvent) {
   void acceptFile(files[0])
 }
 
-// ---------- 分隔条拖拽 ----------
-function setupSplitter() {
-  let draggingSplitter: HTMLElement | null = null
-  let startX = 0
-  let leftStartWidth = 0
-  let rightStartWidth = 0
-  let leftPanel: HTMLElement | null = null
-  let rightPanel: HTMLElement | null = null
-
-  const findVisiblePanel = (from: Element | null, direction: 'previous' | 'next'): HTMLElement | null => {
-    let current = from
-    while (current) {
-      if (current instanceof HTMLElement && current.classList.contains('panel') && !current.hidden) return current
-      current = direction === 'previous' ? current.previousElementSibling : current.nextElementSibling
-    }
-    return null
-  }
-
-  document.querySelectorAll<HTMLElement>('.splitter').forEach((splitterEl) => {
-    splitterEl.addEventListener('mousedown', (e) => {
-      leftPanel = findVisiblePanel(splitterEl.previousElementSibling, 'previous')
-      rightPanel = findVisiblePanel(splitterEl.nextElementSibling, 'next')
-      if (!leftPanel || !rightPanel) return
-
-      draggingSplitter = splitterEl
-      startX = e.clientX
-      leftStartWidth = leftPanel.getBoundingClientRect().width
-      rightStartWidth = rightPanel.getBoundingClientRect().width
-      splitterEl.classList.add('dragging')
-      e.preventDefault()
-    })
-  })
-  window.addEventListener('mousemove', (e) => {
-    if (!draggingSplitter || !leftPanel || !rightPanel) return
-    const total = leftStartWidth + rightStartWidth
-    if (total <= 0) return
-
-    const delta = e.clientX - startX
-    const minWidth = 240
-    const leftWidth = Math.max(minWidth, Math.min(total - minWidth, leftStartWidth + delta))
-    const rightWidth = total - leftWidth
-
-    leftPanel.style.flex = `0 0 ${leftWidth}px`
-    rightPanel.style.flex = `0 0 ${rightWidth}px`
-  })
-  window.addEventListener('mouseup', () => {
-    if (draggingSplitter) {
-      draggingSplitter.classList.remove('dragging')
-      draggingSplitter = null
-      leftPanel = null
-      rightPanel = null
-    }
-  })
-}
-
 // ---------- 打开外部 tab ----------
 function setupOpenButtons() {
   for (const p of allPlatforms()) {
@@ -3953,6 +3927,8 @@ function onSwitchPanel(source: AIPlatform, target: AIPlatform) {
       diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
       promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
       nativeComposerVisible: userSettings.nativeComposerVisible,
+      layoutPresets: userSettings.layoutPresets,
+      multiGridMemoryHintDismissed: userSettings.multiGridMemoryHintDismissed,
       promptTemplates: userSettings.promptTemplates,
       promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
     }
@@ -3991,6 +3967,8 @@ function onAddPanel(platform: AIPlatform) {
       diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
       promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
       nativeComposerVisible: userSettings.nativeComposerVisible,
+      layoutPresets: userSettings.layoutPresets,
+      multiGridMemoryHintDismissed: userSettings.multiGridMemoryHintDismissed,
       promptTemplates: userSettings.promptTemplates,
       promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
     }, t(userSettings.language, 'panelMenu.added'), t(userSettings.language, 'panelMenu.addFailed'))
@@ -4022,6 +4000,8 @@ async function onClosePanel(platform: AIPlatform) {
     diagnosticNoticeVersionSeen: userSettings.diagnosticNoticeVersionSeen,
     promptOptimizationEnabled: userSettings.promptOptimizationEnabled,
     nativeComposerVisible: userSettings.nativeComposerVisible,
+    layoutPresets: userSettings.layoutPresets,
+    multiGridMemoryHintDismissed: userSettings.multiGridMemoryHintDismissed,
     promptTemplates: userSettings.promptTemplates,
     promptTemplateCustomizations: userSettings.promptTemplateCustomizations,
   }, t(userSettings.language, 'panelMenu.closed'), t(userSettings.language, 'panelMenu.closeFailed'))
@@ -4372,7 +4352,7 @@ window.addEventListener('DOMContentLoaded', () => {
       })
     }
     settingsVersion.textContent = formatDisplayVersion(chrome.runtime.getManifest())
-    setupSplitter()
+    setupPanelGridResizeObserver()
     setupOpenButtons()
     setupPanelExpandButtons()
     setupPanelSwitchButtons()

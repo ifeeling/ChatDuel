@@ -60,16 +60,62 @@ body { overflow: hidden; }
 .panels {
   position: relative;
   flex: 1;
-  display: flex;
+  display: grid;
+  gap: 1px;
+  background: var(--border);
   min-height: 0;
   overflow: hidden;
 }
 
+.panels.grid-cols-1 {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.panels.grid-cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+}
+.panels.grid-cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+}
+.panels.grid-4-auto {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.panels.grid-4-1row {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+}
+.panels.grid-5-auto {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.panels.grid-5-2col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.panels.grid-6-auto {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.panels.grid-6-2col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.panels.is-scrollable {
+  overflow-y: auto;
+  overflow-x: hidden;
+  align-content: start;
+  grid-template-rows: none !important;
+  grid-auto-rows: 290px;
+}
+
 .panel {
-  flex: 1 1 0;
   display: flex;
   flex-direction: column;
-  min-width: 260px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+  overflow: hidden;
 }
 
 .panel-header {
@@ -318,18 +364,11 @@ body { overflow: hidden; }
   background: #3d75e0;
 }
 
-.splitter {
-  width: 2px;
-  cursor: col-resize;
-  background: var(--border);
-  flex-shrink: 0;
-  transition: background 0.2s;
+/* 单面板放大采用绝对定位铺满，绝不用 display:none 或 hidden（保留滚动位置、网格排列与后台 iframe 非零几何） */
+.panels.has-expanded-panel {
+  overflow: hidden !important;
 }
-.splitter:hover, .splitter.dragging { background: var(--accent); }
-
-/* 单面板放大采用绝对定位铺满，绝不用 display:none 或 hidden（保留滚动位置、拖拽宽度与后台 iframe 非零几何） */
-.panels.has-expanded-panel .panel:not(.panel-expanded),
-.panels.has-expanded-panel .splitter {
+.panels.has-expanded-panel .panel:not(.panel-expanded) {
   visibility: hidden;
   pointer-events: none;
 }
@@ -340,6 +379,7 @@ body { overflow: hidden; }
   width: 100%;
   height: 100%;
   min-width: 0;
+  min-height: 0;
 }
 
 .composer {

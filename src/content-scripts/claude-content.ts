@@ -272,13 +272,13 @@ function installMenuHeightPatch(): void {
   const style = document.createElement('style')
   style.textContent = `
 [data-cds="Menu"][role="menu"][data-open] {
-  max-height: 60vh !important;
-  min-height: 180px !important;
+  max-height: min(60vh, calc(100vh - 64px)) !important;
+  min-height: min(140px, 50vh) !important;
   overflow-y: auto !important;
 }
 [data-cds="Menu"][role="menu"][data-open] [class*="overflow"],
 [data-cds="Menu"][role="menu"][data-open] [class*="scroll"] {
-  max-height: 52vh !important;
+  max-height: min(52vh, calc(100vh - 80px)) !important;
   overflow-y: auto !important;
 }
 `

@@ -76,6 +76,8 @@ export interface SummaryPromptOptions {
   includedPlatforms?: AIPlatform[]
 }
 
+export const SUMMARY_OVERLONG_CHAR_THRESHOLD = 20_000
+
 export function buildSummaryPrompt(template: string, sessionOrSessions: Session | Session[], options: SummaryPromptOptions = {}): string {
   const sessions = Array.isArray(sessionOrSessions) ? sessionOrSessions : [sessionOrSessions]
   const modeInstruction = options.mode ? SUMMARY_MODE_INSTRUCTIONS[options.mode] ?? '' : ''
@@ -89,4 +91,12 @@ export function buildSummaryPrompt(template: string, sessionOrSessions: Session 
     rangeLabel: sessions.length === 1 ? '已选择 1 条历史' : `已选择 ${sessions.length} 条历史`,
     modeLabel: options.modeLabel ?? '最终结论',
   })
+}
+
+export function estimateSummaryPromptLength(
+  template: string,
+  sessionOrSessions: Session | Session[],
+  options: SummaryPromptOptions = {},
+): number {
+  return buildSummaryPrompt(template, sessionOrSessions, options).length
 }
