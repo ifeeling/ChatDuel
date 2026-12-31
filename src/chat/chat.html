@@ -12,6 +12,16 @@
       <span id="permission-banner-copy" class="permission-banner-copy"></span>
       <button id="btn-grant-missing-permissions" class="permission-banner-btn" type="button">一键授权</button>
     </section>
+    <section id="memory-hint-banner" class="memory-hint-banner" hidden aria-live="polite">
+      <span class="memory-hint-left">
+        <span class="memory-hint-icon" aria-hidden="true">ℹ</span>
+        <span id="memory-hint-body" class="memory-hint-body">已开启 5～6 个 AI，约占 1.5–3GB 内存；关闭暂不使用的窗口即可释放</span>
+      </span>
+      <span class="memory-hint-actions">
+        <button id="btn-memory-hint-dismiss-forever" class="memory-hint-link" type="button">不再提示</button>
+        <button id="btn-memory-hint-close" class="memory-hint-close" type="button" aria-label="关闭">×</button>
+      </span>
+    </section>
     <main class="panels">
       <section class="panel" data-platform="gemini">
         <header class="panel-header">
@@ -56,8 +66,6 @@
         </div>
       </section>
 
-      <div class="splitter"></div>
-
       <section class="panel" data-platform="chatgpt">
         <header class="panel-header">
           <span class="panel-title-wrap">
@@ -100,8 +108,6 @@
           </div>
         </div>
       </section>
-
-      <div class="splitter"></div>
 
       <section class="panel" data-platform="doubao">
         <header class="panel-header">
@@ -146,8 +152,6 @@
         </div>
       </section>
 
-      <div class="splitter"></div>
-
       <section class="panel" data-platform="deepseek">
         <header class="panel-header">
           <span class="panel-title-wrap">
@@ -191,8 +195,6 @@
         </div>
       </section>
 
-      <div class="splitter"></div>
-
       <section class="panel" data-platform="claude">
         <header class="panel-header">
           <span class="panel-title-wrap">
@@ -235,8 +237,6 @@
           </div>
         </div>
       </section>
-
-      <div class="splitter"></div>
 
       <section class="panel" data-platform="kimi">
         <header class="panel-header">
@@ -290,8 +290,10 @@
           <span id="pending-question-lifecycle-note"></span>
           <button id="btn-stop-waiting" class="pending-question-stop" type="button"></button>
         </header>
-        <p id="pending-question-status" class="pending-question-status"></p>
-        <div id="pending-question-pause-actions" class="pending-question-pause-actions"></div>
+        <div class="pending-question-status-row">
+          <p id="pending-question-status" class="pending-question-status"></p>
+          <div id="pending-question-pause-actions" class="pending-question-pause-actions"></div>
+        </div>
         <ol id="pending-question-list" class="pending-question-list"></ol>
       </section>
       <section id="summary-recovery-bar" class="summary-recovery-bar" hidden>
@@ -311,7 +313,7 @@
           <span class="panel-expand-banner-dot" aria-hidden="true"></span>
           <span id="panel-expand-banner-copy"></span>
         </div>
-        <button id="btn-panel-expand-restore" class="panel-expand-banner-restore" type="button">还原多栏</button>
+        <button id="btn-panel-expand-restore" class="panel-expand-banner-restore" type="button">还原宫格</button>
       </div>
       <div class="composer-input">
         <div class="composer-left-toolbar">
@@ -326,7 +328,7 @@
               <path d="M449.44 438.94l-39.7-114.76q-32.64 0.56-71 0.55-22 0-69.92-0.55-11.7 24.78-18.24 38l-15 30-140.74 268-22.6 39.63q46-0.55 66.74-0.55 11.43 0 62.1 0.55Q226.38 641.47 250 593h137q22.53 61.37 34.49 106.78 44.4-0.55 67.28-0.55 10.07 0 57.2 0.55l-15.77-40.14zM282.92 513l19.58-40.7q12.5-25.82 30.44-66.2 3 9.9 34.5 106.86z m308.13-188.82l0.27 35.5q0 119.16-15.68 340.14 50.58-0.55 66.9-0.55l55.75 0.55q0-47.34 1.64-114.35t5.46-144.06q3-55.31 7.92-117.23-51.19 0.56-58.54 0.55-16.07 0-63.72-0.55z m330.49 91.42l-45.72 0.17 3.81-77q-8.68 0.33-22.13 0.34-13.62 0-22.14-0.34l-3.78 77-36.28-0.17-39.3-0.33q-0.5 24.11-2.19 42l35.34-0.34 40.42-0.17-3.82 77.18q9.36-0.51 22.13-0.51t22.13 0.51q3.21-67.36 3.81-77.18l45.71 0.34 30 0.17q0.69-24.11 2.2-42z" />
             </svg>
           </button>
-          <button id="btn-native-composer" class="input-icon-btn" type="button" aria-label="原生界面" aria-pressed="true">
+          <button id="btn-native-composer" class="input-icon-btn" type="button" aria-label="原生界面" aria-pressed="true" data-tooltip-key="toolbar.nativeComposerTip">
             <svg class="composer-icon" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
               <path d="M160 192h704a64 64 0 0 1 64 64v448a64 64 0 0 1-64 64H160a64 64 0 0 1-64-64V256a64 64 0 0 1 64-64zm32 96v384h640V288H192zm192 480h256a32 32 0 0 1 0 64H384a32 32 0 0 1 0-64z" />
             </svg>
@@ -376,6 +378,15 @@
         </div>
         </div>
         <div class="composer-right-toolbar">
+          <button id="btn-layout-preset" class="input-icon-btn" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-label="切换宫格队形" data-tooltip-key="toolbar.layoutPresetTip" data-tooltip-align="right">
+            <svg class="layout-preset-icon" viewBox="0 0 26 20" aria-hidden="true" fill="currentColor">
+              <rect x="1" y="2" width="7" height="7.2" rx="1"></rect>
+              <rect x="9.5" y="2" width="7" height="7.2" rx="1"></rect>
+              <rect x="18" y="2" width="7" height="7.2" rx="1"></rect>
+              <rect x="1" y="10.8" width="11.2" height="7.2" rx="1"></rect>
+              <rect x="13.8" y="10.8" width="11.2" height="7.2" rx="1"></rect>
+            </svg>
+          </button>
           <button id="btn-summary" class="input-icon-btn" type="button" aria-label="对比总结">
             <svg class="composer-icon" viewBox="0 0 1024 1024" aria-hidden="true" fill="currentColor">
               <path d="M211.2 1024c-51.2 0-160-32-160-140.8V198.4c0-134.4 83.2-192 160-192H768c96 0 160 64 160 166.4v230.4c0 19.2-12.8 44.8-38.4 44.8-32-6.4-44.8-19.2-44.8-44.8v-224c0-70.4-64-96-89.6-96H217.6c-38.4 0-83.2 38.4-89.6 121.6v640c0 96 64 96 89.6 96h192c25.6-6.4 38.4 19.2 38.4 38.4s-12.8 44.8-38.4 44.8H211.2z" />
@@ -402,11 +413,13 @@
       <!-- @ 候选弹层(绝对定位,由 chat.ts 算坐标) -->
       <div class="at-popup" id="at-popup" hidden role="listbox" aria-label="选择 AI 目标"></div>
       <div class="panel-switch-menu" id="panel-switch-menu" hidden role="menu" aria-label="切换 AI 面板"></div>
+      <div class="layout-preset-menu" id="layout-preset-menu" hidden role="menu" aria-label="切换宫格队形"></div>
     </footer>
   </div>
 
   <!-- Toast 通知 -->
   <div class="toast-container" id="toast-container"></div>
+  <div id="floating-tooltip" class="floating-tooltip" role="tooltip" hidden></div>
 
   <div class="update-notice-overlay" id="update-notice-overlay" hidden>
     <section
@@ -435,16 +448,18 @@
           <button class="settings-nav-item" type="button" data-settings-tab="prompts">提示词</button>
           <button class="settings-nav-item" type="button" data-settings-tab="diagnostics">诊断</button>
           <button class="settings-nav-item" type="button" data-settings-tab="health-check">平台体检</button>
-          <button class="settings-nav-item" type="button" disabled>快捷键</button>
+          <div class="settings-nav-item-wrap" data-tooltip-key="settings.shortcutsSoonTip" data-tooltip-placement="bottom" data-tooltip-align="left">
+            <button class="settings-nav-item" type="button" disabled><span id="settings-shortcuts-label">快捷键</span><span id="settings-shortcuts-soon" class="settings-nav-soon">即将支持</span></button>
+          </div>
           <button class="settings-nav-item" type="button" data-settings-tab="changelog">更新日志</button>
           <button class="settings-nav-item" type="button" data-settings-tab="help">使用帮助</button>
         </nav>
         <main class="settings-main">
           <div class="settings-panel active" data-settings-panel="sites">
-            <p class="settings-lead">勾选 2～3 个要同屏对比的 AI 站点（首次开启会弹窗授权）</p>
+            <p class="settings-lead">勾选 2～6 个要同屏对比的 AI 站点（首次开启会弹窗授权）</p>
             <div class="settings-controls">
               <label class="settings-field">
-                <span>界面语言</span>
+                <span class="settings-field-label"><span id="setting-language-label">界面语言</span><button type="button" class="info-tip-icon" data-tooltip-key="settings.languageTip" data-tooltip-placement="bottom" data-tooltip-align="left" aria-label="查看说明">?</button></span>
                 <select id="setting-language">
                   <option value="en-US">English</option>
                   <option value="fr-FR">Français</option>
@@ -457,7 +472,18 @@
                   <option value="ko-KR">한국어</option>
                 </select>
               </label>
-              <button id="btn-refresh" class="settings-secondary" title="页面卡住或登录后没刷新时，点此重新连接所有已显示的 AI 面板" type="button">重新连接</button>
+              <label class="settings-inline-toggle">
+                <span class="switch">
+                  <input id="setting-native-composer-visible" type="checkbox">
+                  <span class="switch-track"></span>
+                </span>
+                <span id="setting-native-composer-label">原生界面（显示官网输入框）</span>
+                <button type="button" class="info-tip-icon" data-tooltip-key="settings.nativeComposerTip" data-tooltip-placement="bottom" aria-label="查看说明">?</button>
+              </label>
+              <span class="settings-control-group">
+                <button id="btn-refresh" class="settings-secondary" data-tooltip-key="settings.refreshStatusTip" data-tooltip-placement="bottom" type="button">重新连接</button>
+                <button type="button" class="info-tip-icon" data-tooltip-key="settings.refreshStatusTip" data-tooltip-placement="bottom" aria-label="查看说明">?</button>
+              </span>
             </div>
             <div class="site-list">
               <label class="site-row">
@@ -468,7 +494,7 @@
                 <span class="site-icon">✨</span>
                 <span class="site-name" data-site-name="chatgpt">ChatGPT</span>
                 <span class="site-owner" data-site-owner="chatgpt">OpenAI</span>
-                <span class="site-perm-badge" data-site-perm="chatgpt" data-granted="false" title="尚未授权访问该站点；勾选开启时会弹窗申请，仅用于分屏内输入提问与读取回答，不读密码与浏览记录。">未授权</span>
+                <span class="site-perm-badge" data-site-perm="chatgpt" data-granted="false">未授权</span>
                 <a class="site-open" href="https://chatgpt.com/" target="_blank" rel="noreferrer" title="打开 ChatGPT">↗</a>
               </label>
               <label class="site-row">
@@ -479,7 +505,7 @@
                 <span class="site-icon">✦</span>
                 <span class="site-name" data-site-name="gemini">Gemini</span>
                 <span class="site-owner" data-site-owner="gemini">Google</span>
-                <span class="site-perm-badge" data-site-perm="gemini" data-granted="false" title="尚未授权访问该站点；勾选开启时会弹窗申请，仅用于分屏内输入提问与读取回答，不读密码与浏览记录。">未授权</span>
+                <span class="site-perm-badge" data-site-perm="gemini" data-granted="false">未授权</span>
                 <a class="site-open" href="https://gemini.google.com/" target="_blank" rel="noreferrer" title="打开 Gemini">↗</a>
               </label>
               <label class="site-row">
@@ -490,7 +516,7 @@
                 <span class="site-icon">豆</span>
                 <span class="site-name" data-site-name="doubao">豆包</span>
                 <span class="site-owner" data-site-owner="doubao">字节跳动</span>
-                <span class="site-perm-badge" data-site-perm="doubao" data-granted="false" title="尚未授权访问该站点；勾选开启时会弹窗申请，仅用于分屏内输入提问与读取回答，不读密码与浏览记录。">未授权</span>
+                <span class="site-perm-badge" data-site-perm="doubao" data-granted="false">未授权</span>
                 <a class="site-open" href="https://www.doubao.com/chat/" target="_blank" rel="noreferrer" title="打开豆包">↗</a>
               </label>
               <label class="site-row">
@@ -501,7 +527,7 @@
                 <span class="site-icon">DS</span>
                 <span class="site-name" data-site-name="deepseek">DeepSeek</span>
                 <span class="site-owner" data-site-owner="deepseek">深度求索</span>
-                <span class="site-perm-badge" data-site-perm="deepseek" data-granted="false" title="尚未授权访问该站点；勾选开启时会弹窗申请，仅用于分屏内输入提问与读取回答，不读密码与浏览记录。">未授权</span>
+                <span class="site-perm-badge" data-site-perm="deepseek" data-granted="false">未授权</span>
                 <a class="site-open" href="https://chat.deepseek.com/" target="_blank" rel="noreferrer" title="打开 DeepSeek">↗</a>
               </label>
               <label class="site-row">
@@ -512,7 +538,7 @@
                 <span class="site-icon">✺</span>
                 <span class="site-name" data-site-name="claude">Claude</span>
                 <span class="site-owner" data-site-owner="claude">Anthropic</span>
-                <span class="site-perm-badge" data-site-perm="claude" data-granted="false" title="尚未授权访问该站点；勾选开启时会弹窗申请，仅用于分屏内输入提问与读取回答，不读密码与浏览记录。">未授权</span>
+                <span class="site-perm-badge" data-site-perm="claude" data-granted="false">未授权</span>
                 <a class="site-open" href="https://claude.ai/" target="_blank" rel="noreferrer" title="打开 Claude">↗</a>
               </label>
               <label class="site-row">
@@ -523,12 +549,13 @@
                 <span class="site-icon">K</span>
                 <span class="site-name" data-site-name="kimi">Kimi</span>
                 <span class="site-owner" data-site-owner="kimi">月之暗面</span>
-                <span class="site-perm-badge" data-site-perm="kimi" data-granted="false" title="尚未授权访问该站点；勾选开启时会弹窗申请，仅用于分屏内输入提问与读取回答，不读密码与浏览记录。">未授权</span>
+                <span class="site-perm-badge" data-site-perm="kimi" data-granted="false">未授权</span>
                 <a class="site-open" href="https://www.kimi.com/" target="_blank" rel="noreferrer" title="打开 Kimi">↗</a>
               </label>
             </div>
+            <p id="settings-order-hint" class="settings-order-hint">提示：点击面板顶栏「⇄」选择已打开的 AI 即可互换位置（不重载页面）。</p>
             <div class="settings-note">
-              <strong id="settings-note-prefix">说明：</strong><span id="settings-note-body">选 2～3 个 AI 同屏对比（请先在对应官网登录）。勾选时申请权限仅用于在分屏内输入提问并读取回答，不读取账号密码与浏览记录，对话仅留本地。</span>
+              <strong id="settings-note-prefix">说明：</strong><span id="settings-note-body">选 2～6 个 AI 同屏对比（请先在对应官网登录）。勾选时申请权限仅用于在分屏内输入提问并读取回答，不读取账号密码与浏览记录，对话仅留本地。同时开启 5～6 个窗口约占 1.5–3GB 内存，不用时关闭即可释放。</span>
             </div>
           </div>
           <div class="settings-panel" data-settings-panel="prompts">
@@ -539,7 +566,7 @@
                 <span class="switch-track"></span>
               </span>
               <span class="site-icon">✨</span>
-              <span class="site-name" id="prompt-optimization-title">提示词优化</span>
+              <span class="site-name-group"><span class="site-name" id="prompt-optimization-title">提示词优化</span><button type="button" class="info-tip-icon" data-tooltip-key="settings.promptOptimizationTip" data-tooltip-placement="bottom" data-tooltip-align="left" aria-label="查看说明">?</button></span>
             </label>
             <p class="settings-help" id="prompt-optimization-help">开启后可以在共享输入框把简单描述一键改写成更详细的提示词。</p>
             <hr class="diagnostic-divider">
@@ -554,7 +581,7 @@
               </select>
             </label>
             <label class="prompt-editor prompt-editor-spaced">
-              <span class="prompt-editor-label" id="setting-prompt-label">转发提示词</span>
+              <span class="prompt-editor-header"><span class="prompt-editor-label" id="setting-prompt-label">转发提示词</span><button type="button" class="info-tip-icon" data-tooltip-key="settings.promptVarTip" data-tooltip-placement="bottom" data-tooltip-align="left" aria-label="查看说明">?</button></span>
               <textarea id="setting-prompt-template" spellcheck="false"></textarea>
             </label>
             <p class="settings-help" id="setting-prompt-help">可用变量：{{fromLabel}} 表示来源 AI 名字，{{content}} 表示要转发的回答内容。</p>
@@ -568,7 +595,7 @@
                 <span class="switch-track"></span>
               </span>
               <span class="site-icon">LOG</span>
-              <span class="site-name" id="diagnostic-local-title">本地诊断记录</span>
+              <span class="site-name-group"><span class="site-name" id="diagnostic-local-title">本地诊断记录</span><button type="button" class="info-tip-icon" data-tooltip-key="diagnostic.localTip" data-tooltip-placement="bottom" data-tooltip-align="left" aria-label="查看说明">?</button></span>
             </label>
             <p class="settings-help" id="diagnostic-local-disclosure">技术诊断只保存在本机，不包含问题、回答、附件名称、网页地址或账号信息，也不会自动上传。你可以在导出前预览内容。</p>
             <div class="diagnostic-summary" id="diagnostic-summary" aria-live="polite">正在读取诊断摘要…</div>
@@ -577,6 +604,7 @@
               <button id="btn-diagnostic-copy-failure" class="settings-secondary" type="button">复制最近一次失败</button>
               <button id="btn-diagnostic-download" class="settings-secondary" type="button">下载全部诊断</button>
               <button id="btn-diagnostic-clear" class="settings-secondary diagnostic-danger" type="button">清空记录</button>
+              <button type="button" class="info-tip-icon" data-tooltip-key="diagnostic.actionsTip" data-tooltip-placement="bottom" aria-label="查看说明">?</button>
             </div>
             <div id="diagnostic-list" class="diagnostic-list" hidden></div>
             <label class="diagnostic-preview" id="diagnostic-preview-wrap" hidden>
@@ -590,12 +618,12 @@
                 <span class="switch-track"></span>
               </span>
               <span class="site-icon">DBG</span>
-              <span class="site-name" id="diagnostics-capture-title">回答抓取调试日志</span>
+              <span class="site-name-group"><span class="site-name" id="diagnostics-capture-title">回答抓取调试日志</span><button type="button" class="info-tip-icon" data-tooltip-key="settings.captureDebugTip" data-tooltip-placement="bottom" data-tooltip-align="left" aria-label="查看说明">?</button></span>
             </label>
             <p class="settings-help" id="diagnostics-capture-help">开启后请复现问题，并把浏览器控制台中 [ChatDuel capture debug] 开头的日志发给开发者。日志可能包含部分对话内容，请确认后再发送。</p>
           </div>
           <div class="settings-panel" data-settings-panel="health-check">
-            <p class="settings-lead" id="health-check-lead">对每个正在显示的 AI 平台做一次快速体检：页面有没有加载成功、插件通道通不通、可能有没有登录。</p>
+            <p class="settings-lead settings-lead-with-tip"><span id="health-check-lead">对每个正在显示的 AI 平台做一次快速体检：页面有没有加载成功、插件通道通不通、可能有没有登录。</span><button type="button" class="info-tip-icon" data-tooltip-key="healthCheck.dotsTip" data-tooltip-placement="bottom" aria-label="查看说明">?</button></p>
             <div class="health-check-actions">
               <button id="btn-health-check-run" class="settings-secondary" type="button">开始体检</button>
               <button id="btn-health-check-fix-all" class="settings-secondary" type="button" hidden>一键修复可自动修的项</button>
@@ -629,7 +657,7 @@
               </section>
               <section class="help-card">
                 <h3>面板管理</h3>
-                <p>每个 AI 顶部可以“切换”或“关闭”当前面板，也可以在新标签页打开官方页面；拖动面板之间的分隔条可以调整宽度；底部“+ AI”可以把隐藏的 AI 加回来。</p>
+                <p>支持 2～6 个 AI 以多宫格同屏对比（自动等分，无需手动调整宽度）。4～6 格可在底栏点击「换队形」按格数记忆排列，窄窗自动降列防挤坏。每个 AI 顶栏支持一键放大（Esc 还原宫格）、切换或互换位置、在新标签页打开官方页面，或关闭面板立即释放内存；底部“+ AI”可把隐藏的 AI 加回来。</p>
               </section>
               <section class="help-card">
                 <h3>总结</h3>
@@ -661,8 +689,9 @@
         </main>
       </div>
       <footer class="settings-footer">
-        <button id="settings-version" class="settings-version" type="button" title="点击查看更新日志" aria-label="点击查看更新日志"></button>
-        <button id="btn-check-update" class="settings-check-update" type="button" aria-label="检查更新" title="检查更新">⟳</button>
+        <button id="settings-version" class="settings-version" type="button" data-tooltip-key="settings.versionChangelogHint" data-tooltip-align="left" aria-label="点击查看更新日志"></button>
+        <button id="btn-check-update" class="settings-check-update" type="button" aria-label="检查更新" data-tooltip-key="versionCheck.checkTip" data-tooltip-align="left">⟳</button>
+        <button type="button" class="info-tip-icon" data-tooltip-key="versionCheck.checkTip" data-tooltip-align="left" aria-label="查看说明">?</button>
         <span id="settings-update-result" class="settings-update-result" aria-live="polite" hidden></span>
         <span class="settings-footer-links">
           <a id="settings-link-website" class="settings-link" href="https://chatduel.ifeeling.app" target="_blank" rel="noopener noreferrer" aria-label="官网">
@@ -752,6 +781,14 @@
                   <option value="opinion-digest">汇总意见</option>
                 </select>
               </p>
+            </div>
+            <div id="summary-length-row" class="summary-length-row">
+              <span id="summary-length-label" class="summary-length-label">预计长度</span>
+              <strong id="summary-length-value" class="summary-length-value">0 字符</strong>
+            </div>
+            <div id="summary-overlong-warning" class="summary-overlong-warning" hidden role="status">
+              <span aria-hidden="true">⚠</span>
+              <span id="summary-overlong-warning-text">当前汇总超过 20,000 字符，部分 AI 可能截断或响应变慢；仍可直接生成，也可先减少轮次或参与 AI。</span>
             </div>
             <div class="summary-footer">
               <span class="summary-selected" id="summary-selected">已选择 0 条历史</span>

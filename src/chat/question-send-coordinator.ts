@@ -469,8 +469,12 @@ export function createQuestionSendCoordinator(
     let hasForceCaptured = false
     for (const platform of targets) {
       const platformResult = result.platforms[platform]
-      if (!platformResult || platformResult.status !== 'captured') return false
-      if (platformResult.forceCaptured === true) hasForceCaptured = true
+      if (!platformResult || (platformResult.status !== 'captured' && platformResult.status !== 'send-failed')) {
+        return false
+      }
+      if (platformResult.status === 'captured' && platformResult.forceCaptured === true) {
+        hasForceCaptured = true
+      }
     }
     return hasForceCaptured
   }
@@ -582,16 +586,18 @@ export function createQuestionSendCoordinator(
     consecutiveSafeByPlatform: Map<AIPlatform, number>
     textGrewPlatforms: Set<AIPlatform>
   }> {
+    const forceCapturedTargets: AIPlatform[] = []
     const forceCapturedTexts = new Map<AIPlatform, string>()
     for (const platform of result.session.targetPlatforms) {
       const platformResult = result.platforms[platform]
       if (platformResult?.status === 'captured' && platformResult.forceCaptured === true) {
+        forceCapturedTargets.push(platform)
         forceCapturedTexts.set(platform, platformResult.text.trim())
       }
     }
     const consecutiveSafeByPlatform = new Map<AIPlatform, number>()
+    const passedForcePlatforms = new Set<AIPlatform>()
     const textGrewPlatforms = new Set<AIPlatform>()
-    let consecutiveSafe = 0
     let hardStop = false
     let silentPassed = false
 
@@ -600,13 +606,16 @@ export function createQuestionSendCoordinator(
       if (abortController.signal.aborted || epoch !== recoveryEpoch) {
         return { aborted: true, passed: false, consecutiveSafeByPlatform, textGrewPlatforms }
       }
-      const enabledTargets = result.session.targetPlatforms.filter((platform) => isPlatformEnabled(platform))
-      if (enabledTargets.length === 0) {
+      // 仅轮询仍在启用且尚未连续 2 轮安全的 forceCaptured 平台
+      const pendingForceTargets = forceCapturedTargets.filter(
+        (platform) => isPlatformEnabled(platform) && !passedForcePlatforms.has(platform),
+      )
+      if (pendingForceTargets.length === 0) {
         silentPassed = true
         break
       }
       const entries = await Promise.all(
-        enabledTargets.map(async (platform) => [
+        pendingForceTargets.map(async (platform) => [
           platform,
           await deps.communication.readConversationState(platform, PAUSE_RECHECK_READ_TIMEOUT_MS),
         ] as const),
@@ -625,14 +634,14 @@ export function createQuestionSendCoordinator(
           textGrewPlatforms.add(platform)
           consecutiveSafeByPlatform.set(platform, 0)
         } else if (isPlatformStateSafeToResume([state])) {
-          consecutiveSafeByPlatform.set(platform, (consecutiveSafeByPlatform.get(platform) ?? 0) + 1)
+          const streak = (consecutiveSafeByPlatform.get(platform) ?? 0) + 1
+          consecutiveSafeByPlatform.set(platform, streak)
+          if (streak >= SILENT_RECHECK_REQUIRED_CONSECUTIVE_SAFE) {
+            passedForcePlatforms.add(platform)
+          }
         } else {
           consecutiveSafeByPlatform.set(platform, 0)
         }
-      }
-      if (stillEnabledStates.length === 0) {
-        silentPassed = true
-        break
       }
       // 防误发保险 1：forceCaptured 平台正文继续增长或变化，立即中止静默自愈并进入暂停。
       if (textGrewPlatforms.size > 0) {
@@ -646,15 +655,13 @@ export function createQuestionSendCoordinator(
         hardStop = true
         break
       }
-      // 防误发保险 3：必须连续 2 次只读探测全部安全，才允许静默放行。
-      if (isPlatformStateSafeToResume(stillEnabledStates)) {
-        consecutiveSafe += 1
-        if (consecutiveSafe >= SILENT_RECHECK_REQUIRED_CONSECUTIVE_SAFE) {
-          silentPassed = true
-          break
-        }
-      } else {
-        consecutiveSafe = 0
+      // 防误发保险 3：所有启用中的 forceCaptured 平台均已连续 2 轮安全，才允许静默放行。
+      const remainingEnabled = forceCapturedTargets.filter(
+        (platform) => isPlatformEnabled(platform) && !passedForcePlatforms.has(platform),
+      )
+      if (remainingEnabled.length === 0) {
+        silentPassed = true
+        break
       }
     }
 

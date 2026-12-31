@@ -20,8 +20,13 @@ async function boot(): Promise<void> {
       const getState = createGetStateHandler(adapter)
       return async (context) => {
         if (context.command === 'get-conversation-url') {
-          // DeepSeek 的侧边栏中所有对话链接格式为 /a/chat/s/<uuid>
-          // 第一个链接对应当前活跃会话
+          if (/\/a\/chat\/s\/[^/]+/.test(location.pathname)) {
+            return {
+              handled: true,
+              data: location.href,
+            }
+          }
+          // 窄格收起或卸载侧边栏时优先命中 location.href；未命中再回退侧边栏对话链接
           const link = document.querySelector<HTMLAnchorElement>('a[href*="/a/chat/s/"]')
           const href = link?.getAttribute('href') ?? ''
           return {

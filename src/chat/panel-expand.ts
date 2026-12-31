@@ -37,14 +37,16 @@ export interface PanelExpandController {
  * 严格约束：
  * - 不修改 DOM 顺序（避免 Chrome 重载 iframe）
  * - 不设置 panel.hidden（避免影响 activePlatforms() / @ 提及 / 群发 / 转发 / 总结 / 体检）
- * - 不修改内联 panel.style.flex 或使用 display: none（保留拖拽宽度、滚动位置与后台 iframe 非零几何）
+ * - 不修改内联 panel.style.order / panel.style.gridColumn 或使用 display: none（保留网格排列、滚动位置与后台 iframe 非零几何）
  */
 export function createPanelExpandController(
   options: PanelExpandControllerOptions,
 ): PanelExpandController {
   let expandedPlatform: AIPlatform | null = null
+  let savedScrollTop = 0
 
   function sync(syncOptions?: PanelExpandSyncOptions): void {
+    const wasExpanded = options.panelsContainer.classList.contains('has-expanded-panel')
     const active = options.getActivePlatforms()
     const replacement = syncOptions?.followReplacement
     if (replacement && expandedPlatform === replacement.from && active.includes(replacement.to)) {
@@ -59,6 +61,10 @@ export function createPanelExpandController(
     const canExpand = active.length > 1
 
     options.panelsContainer.classList.toggle('has-expanded-panel', isAnyExpanded)
+    if (wasExpanded && !isAnyExpanded) {
+      options.panelsContainer.scrollTop = savedScrollTop
+      savedScrollTop = 0
+    }
 
     const panels = options.panelsContainer.querySelectorAll<HTMLElement>('.panel[data-platform]')
     panels.forEach((panel) => {
@@ -94,8 +100,12 @@ export function createPanelExpandController(
   function expand(platform: AIPlatform): void {
     const active = options.getActivePlatforms()
     if (active.length <= 1 || !active.includes(platform)) return
+    if (expandedPlatform === null) {
+      savedScrollTop = options.panelsContainer.scrollTop
+    }
     expandedPlatform = platform
     sync()
+    options.panelsContainer.scrollTop = 0
   }
 
   function restore(): void {

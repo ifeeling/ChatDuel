@@ -39,6 +39,8 @@ export interface PendingQuestionQueueViewText {
   removeAttachment: string
   emptyContent: string
   attachmentsTooLarge: string
+  formatTargetSummary?: (labels: string[]) => string
+  formatFullTargets?: (labels: string[]) => string
 }
 
 export interface PendingQuestionEditorPlatform {
@@ -74,6 +76,17 @@ function requiredElement<T extends HTMLElement>(container: HTMLElement, selector
   return element
 }
 
+function formatTargetDisplay(
+  labels: string[],
+  text: PendingQuestionQueueViewText,
+): { summary: string; full: string; folded: boolean } {
+  const full = text.formatFullTargets ? text.formatFullTargets(labels) : labels.join(' / ')
+  if (labels.length > 3 && text.formatTargetSummary) {
+    return { summary: text.formatTargetSummary(labels), full, folded: true }
+  }
+  return { summary: labels.join(' / '), full, folded: false }
+}
+
 function actionButton(
   label: string,
   className: string,
@@ -96,6 +109,7 @@ export function renderPendingQuestionQueue(
   // 暂停时即使列表是空的也要露出来。否则发送按钮会停在「加入后续列表」并拒绝新消息，用户看不到重新检查。
   const visible = snapshot.items.length > 0 || snapshot.status === 'paused'
   container.hidden = !visible
+  container.classList.toggle('is-paused', snapshot.status === 'paused')
   if (!visible) return
 
   requiredElement(container, '#pending-question-title').textContent = options.text.title(
@@ -114,11 +128,24 @@ export function renderPendingQuestionQueue(
   const status = requiredElement(container, '#pending-question-status')
   if (snapshot.pauseReason) {
     status.textContent = options.text.paused(snapshot.pauseReason)
+    delete status.dataset.tooltip
+    status.removeAttribute('aria-label')
   } else if (snapshot.activeTargetPlatforms.length > 0) {
-    const labels = snapshot.activeTargetPlatforms.map(options.platformLabel).join(' / ')
-    status.textContent = options.text.waitingFor(labels)
+    const labelList = snapshot.activeTargetPlatforms.map(options.platformLabel)
+    const display = formatTargetDisplay(labelList, options.text)
+    status.textContent = options.text.waitingFor(display.summary)
+    if (display.folded) {
+      const fullText = options.text.waitingFor(display.full)
+      status.dataset.tooltip = fullText
+      status.setAttribute('aria-label', fullText)
+    } else {
+      delete status.dataset.tooltip
+      status.removeAttribute('aria-label')
+    }
   } else {
     status.textContent = ''
+    delete status.dataset.tooltip
+    status.removeAttribute('aria-label')
   }
 
   const pauseActions = requiredElement(container, '#pending-question-pause-actions')
@@ -179,7 +206,15 @@ export function renderPendingQuestionQueue(
 
     const targets = document.createElement('span')
     targets.className = 'pending-question-targets'
-    targets.textContent = question.targetPlatforms.map(options.platformLabel).join(' / ')
+    const targetDisplay = formatTargetDisplay(
+      question.targetPlatforms.map(options.platformLabel),
+      options.text,
+    )
+    targets.textContent = targetDisplay.summary
+    if (targetDisplay.folded) {
+      targets.dataset.tooltip = targetDisplay.full
+      targets.setAttribute('aria-label', targetDisplay.full)
+    }
 
     summary.append(questionText, targets)
     if (question.attachment) {
