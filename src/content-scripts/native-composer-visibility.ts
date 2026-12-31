@@ -9,7 +9,7 @@ import { containsDeep, parentAcross, querySelectorAllDeep, shadowContaining } fr
 export const NATIVE_COMPOSER_INPUT_SELECTOR = 'textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"]'
 export const NATIVE_COMPOSER_ATTR = 'data-chatduel-native-composer'
 export const NATIVE_COMPOSER_STYLE_ID = 'chatduel-native-composer-style'
-export const NATIVE_COMPOSER_STYLE = `[${NATIVE_COMPOSER_ATTR}="hidden"]{position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;clip:rect(0,0,0,0) !important;clip-path:inset(50%) !important;white-space:nowrap !important;pointer-events:none !important;}`
+export const NATIVE_COMPOSER_STYLE = `[${NATIVE_COMPOSER_ATTR}="hidden"]{position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;clip:rect(0,0,0,0) !important;clip-path:inset(50%) !important;pointer-events:none !important;}`
 export const NATIVE_COMPOSER_MODE_ATTR = 'data-chatduel-native'
 export const NATIVE_COMPOSER_KNOWN_STYLE_ID = 'chatduel-native-composer-known-style'
 // 这些是各家官网自己的输入区标记，和 ChatBrawl 藏原生界面时用的是同一批。
@@ -31,7 +31,7 @@ export const NATIVE_COMPOSER_KNOWN_SELECTOR = [
   '.chat-editor:has(.chat-input-editor)',
   '.chat-input-box:has(.chat-input-editor)',
 ].join(', ')
-export const NATIVE_COMPOSER_KNOWN_STYLE = `html[${NATIVE_COMPOSER_MODE_ATTR}="hidden"] :is(${NATIVE_COMPOSER_KNOWN_SELECTOR}){position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;clip:rect(0,0,0,0) !important;clip-path:inset(50%) !important;white-space:nowrap !important;pointer-events:none !important;}`
+export const NATIVE_COMPOSER_KNOWN_STYLE = `html[${NATIVE_COMPOSER_MODE_ATTR}="hidden"] :is(${NATIVE_COMPOSER_KNOWN_SELECTOR}){position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;clip:rect(0,0,0,0) !important;clip-path:inset(50%) !important;pointer-events:none !important;}`
 
 const PAGE_PROSE_LENGTH = 24
 const SENTENCE_PUNCTUATION = /[?？。！!]/
@@ -39,6 +39,88 @@ const CONTROL_SELECTOR = 'button, a, input, textarea, select, [role="button"], [
 const LAID_OUT_MIN_PX = 8
 const PAGE_BLOCK_SELECTOR = 'h1, h2, h3, h4, article, [role="article"]'
 const NOT_PAGE_CONTENT = 'script, style, noscript, template, svg, link, meta'
+const APP_ROOT_SELECTOR = '#root, #app, #__next, main, [role="main"]'
+
+function isKnownComposerShell(el: HTMLElement): boolean {
+  try {
+    return el.matches(NATIVE_COMPOSER_KNOWN_SELECTOR)
+  } catch {
+    return false
+  }
+}
+
+/** 矮格下绝不能把应用根节点、body 唯一可见子节点或占屏大半的大容器当输入区藏掉。 */
+function isUnsafeComposerShell(el: HTMLElement, doc: Document): boolean {
+  if (el === doc.body || el === doc.documentElement) return true
+  if (el.matches(APP_ROOT_SELECTOR)) return true
+  if (isKnownComposerShell(el)) return false
+  if (el.parentElement === doc.body) {
+    const contentChildren = [...doc.body.children].filter(
+      (child) => child instanceof HTMLElement && !child.matches(NOT_PAGE_CONTENT),
+    )
+    if (contentChildren.length === 1 && contentChildren[0] === el) return true
+  }
+  const vh = viewHeight(doc)
+  const rect = el.getBoundingClientRect()
+  if (vh > 0 && rect.height > 2) {
+    const heightThreshold = Math.max(220, Math.round(vh * 0.65))
+    if (Math.max(rect.height, el.scrollHeight) >= heightThreshold) return true
+  }
+  return false
+}
+
+function isHiddenClippedElement(el: HTMLElement): boolean {
+  if (el.getAttribute(NATIVE_COMPOSER_ATTR) === 'hidden') return true
+  if (el.ownerDocument.documentElement.getAttribute(NATIVE_COMPOSER_MODE_ATTR) === 'hidden' && isKnownComposerShell(el)) {
+    return true
+  }
+  const rect = el.getBoundingClientRect()
+  if (rect.width === 1 && rect.height === 1) return true
+  try {
+    const style = el.ownerDocument.defaultView?.getComputedStyle?.(el)
+    if (style && style.width === '1px' && style.height === '1px' && style.overflow === 'hidden') return true
+  } catch {
+    // 个别环境 getComputedStyle 可能抛错，忽略并继续检查其他特征
+  }
+  return false
+}
+
+/**
+ * 隐藏态写入 / paste / 发送的微秒级临时解裁保护（参照 chatgpt-page-world.ts）。
+ * 非隐藏态直接返回空函数，零副作用；隐藏态返回恢复原 style 的回调，须在 finally 中调用。
+ */
+export function temporarilyUnclipComposer(target: HTMLElement): () => void {
+  const { body, documentElement } = target.ownerDocument
+  const chain: HTMLElement[] = []
+  let node: HTMLElement | null = target
+  let topClippedIndex = -1
+  for (let depth = 0; node && node !== body && node !== documentElement && depth < 10; depth += 1) {
+    chain.push(node)
+    if (isHiddenClippedElement(node)) topClippedIndex = chain.length - 1
+    node = parentAcross(node)
+  }
+  if (topClippedIndex < 0) return () => {}
+
+  const nodes = chain.slice(0, topClippedIndex + 1)
+  const saved = nodes.map((item) => [item, item.getAttribute('style')] as [HTMLElement, string | null])
+  for (const item of nodes) {
+    item.style.setProperty('position', 'fixed', 'important')
+    item.style.setProperty('left', '0', 'important')
+    item.style.setProperty('bottom', '0', 'important')
+    item.style.setProperty('width', '640px', 'important')
+    item.style.setProperty('height', '140px', 'important')
+    item.style.setProperty('overflow', 'visible', 'important')
+    item.style.setProperty('clip', 'auto', 'important')
+    item.style.setProperty('clip-path', 'none', 'important')
+    item.style.setProperty('pointer-events', 'auto', 'important')
+  }
+  return () => {
+    for (const [item, style] of saved) {
+      if (style == null) item.removeAttribute('style')
+      else item.setAttribute('style', style)
+    }
+  }
+}
 
 export interface NativeComposerVisibilityOptions {
   document: Document
@@ -197,6 +279,7 @@ export function findNativeComposerShell(input: HTMLElement): HTMLElement {
   while (true) {
     const parent = parentAcross(node)
     if (!parent || parent === body || parent === documentElement) break
+    if (isUnsafeComposerShell(parent, input.ownerDocument)) break
     if (siblingsOf(node).some(hasConversationText)) break
     shell = parent
     node = parent
@@ -242,8 +325,9 @@ function findBottomChrome(root: ParentNode): HTMLElement | null {
   const candidateButtons = sizedButtons.length > 0
     ? (height > 0 ? sizedButtons.filter((button) => boxBottom(button) >= height * 0.55) : sizedButtons)
     : allButtons
+  const doc = ownerDocumentOf(root)
   const shells = [...new Set(candidateButtons.map((button) => findNativeComposerShell(button)))]
-    .filter((shell) => isLaidOut(shell) && !isPageBlock(shell))
+    .filter((shell) => isLaidOut(shell) && !isPageBlock(shell) && (!doc || !isUnsafeComposerShell(shell, doc)))
   if (shells.length === 0) return null
   const low = height > 0 ? shells.filter((shell) => boxBottom(shell) >= height * 0.55) : shells
   if (low.length === 0) return null
@@ -274,7 +358,8 @@ function chooseComposerShell(root: ParentNode, input: HTMLElement | null): HTMLE
     )
       ? chrome
       : fromInput
-  if (picked && coversConversation(picked)) return null
+  const doc = ownerDocumentOf(root)
+  if (picked && (coversConversation(picked) || (doc && isUnsafeComposerShell(picked, doc)))) return null
   return picked
 }
 
@@ -336,7 +421,15 @@ export function applyNativeComposerVisibility(
   // 网页换输入框的空档里先别摘标记，否则整条输入区会闪回来。
   const input = findNativeComposerInput(root, selector)
   const shell = chooseComposerShell(root, input)
-  if (!shell) return
+  if (!shell) {
+    // 网页瞬态换框时保留合法旧壳的隐藏标记，但若旧标记是不安全根节点或覆盖了对话则立即摘标防白屏。
+    for (const element of markedElements(root)) {
+      if (coversConversation(element) || (doc && isUnsafeComposerShell(element, doc))) {
+        element.removeAttribute(NATIVE_COMPOSER_ATTR)
+      }
+    }
+    return
+  }
   ensureStyle(shell)
   if (shell.getAttribute(NATIVE_COMPOSER_ATTR) !== 'hidden') {
     shell.setAttribute(NATIVE_COMPOSER_ATTR, 'hidden')
@@ -352,10 +445,14 @@ const MUTATION_THROTTLE_MS = 250
 function hideIsAlreadyHolding(doc: Document): boolean {
   const marked = doc.querySelector<HTMLElement>(`[${NATIVE_COMPOSER_ATTR}="hidden"]`)
   if (!marked || !marked.isConnected) return false
+  // 即使已被裁成 1×1px，只要命不安全外壳护栏也立刻打破自锁重选。
+  if (isUnsafeComposerShell(marked, doc)) return false
   // 误把整段回答藏进去之后要能改回来，不能一直停在这次错误标记上。
   if (coversConversation(marked)) return false
-  // 整栏对话被收进去时，屏幕高度会被收成 1 像素，但内容高度还在。输入条本身不会有这么高。
-  if (Math.max(marked.getBoundingClientRect().height, marked.scrollHeight) >= 400) return false
+  // 整栏对话被收进去时，屏幕高度会被收成 1 像素，但内容高度还在；矮格下阈值自适应视口高度。
+  const vh = viewHeight(doc)
+  const maxShellHeight = vh > 0 ? Math.min(400, Math.max(180, Math.round(vh * 0.65))) : 400
+  if (Math.max(marked.getBoundingClientRect().height, marked.scrollHeight) >= maxShellHeight) return false
   const inputSelector = 'textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"]'
   return marked.matches(inputSelector) || !!marked.querySelector(inputSelector)
 }

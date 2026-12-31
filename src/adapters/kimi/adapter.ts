@@ -23,7 +23,7 @@ import {
 } from '../shared/ds-doubao-shared'
 import { closestDeep, parentAcross, querySelectorAllDeep, queryVisibleDeep } from '../shared/deep-query'
 import { createResponseCursor } from '../shared/response-cursor'
-import { locateComposerInput } from '../../content-scripts/native-composer-visibility'
+import { locateComposerInput, temporarilyUnclipComposer } from '../../content-scripts/native-composer-visibility'
 import type { ConversationState } from '../../types'
 import { mergeSelectorOverrides, type SelectorOverrideMap } from '../../lib/remote-selector-config'
 import { cloneWithoutThinking, elementToMarkdownText, stripThinkingNodes } from '../../lib/dom-response-text'
@@ -80,6 +80,7 @@ const KIMI_UPLOAD_SPINNER_SELECTOR = [
   '[class*="progress" i][aria-busy="true"]',
 ].join(', ')
 const KIMI_EXCLUDE_BUTTON_RE = /attach|upload|file|voice|mic|plus|add|stop|cancel|快速|进阶|附件|上传|文件|语音|麦克风|停止|取消/i
+const KIMI_STOP_MARKER_RE = /stop|cancel|停止|取消/i
 const KIMI_RESPONSE_QUIET_MS = 2000
 
 function splitSelectors(raw: string): string[] {
@@ -91,7 +92,18 @@ function splitSelectors(raw: string): string[] {
 
 function isButtonDisabled(btn: HTMLElement): boolean {
   if (btn instanceof HTMLButtonElement && btn.disabled) return true
-  return btn.getAttribute('aria-disabled') === 'true' || btn.dataset.disabled === 'true'
+  if (btn.getAttribute('aria-disabled') === 'true' || btn.dataset.disabled === 'true') return true
+  // 补认 .disabled 类；严禁检查 computedStyle.pointerEvents === 'none'，否则隐藏态 .chat-editor 会误杀全部按钮。
+  return btn.classList.contains('disabled') || Boolean(btn.closest('.disabled'))
+}
+
+function isStopMarker(el: HTMLElement): boolean {
+  const marker = [
+    el.getAttribute('aria-label') ?? '',
+    el.getAttribute('title') ?? '',
+    el.getAttribute('data-testid') ?? '',
+  ].join(' ')
+  return KIMI_STOP_MARKER_RE.test(marker)
 }
 
 function selectAllEditableContents(el: HTMLElement): void {
@@ -103,6 +115,25 @@ function selectAllEditableContents(el: HTMLElement): void {
   selection.addRange(range)
 }
 
+function focusAndPlaceCaretAtEnd(el: HTMLElement): void {
+  try {
+    el.focus({ preventScroll: true })
+  } catch {
+    // 跨源 iframe 可能拦截主动 focus
+  }
+  const selection = el.ownerDocument.getSelection?.()
+  if (!selection) return
+  try {
+    const range = el.ownerDocument.createRange()
+    range.selectNodeContents(el)
+    range.collapse(false)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  } catch {
+    // 选区建立失败时保留后续 Enter / 按钮兜底
+  }
+}
+
 function readEditableText(el: HTMLElement): string {
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) return el.value
   return (el.textContent ?? '').replace(/\u200b/g, '')
@@ -112,14 +143,25 @@ function isLexicalEditor(el: HTMLElement): boolean {
   return el.getAttribute('data-lexical-editor') === 'true'
 }
 
+function editableTextMatches(current: string, expected: string): boolean {
+  if (expected.length === 0) return current.trim() === ''
+  if (current.includes(expected)) return true
+  const collapse = (raw: string) => raw.replace(/\u200b/g, '').replace(/\s+/g, ' ').trim()
+  if (collapse(current).includes(collapse(expected))) return true
+  // Lexical 会把多行文本拆成多个 <p> 节点，textContent 拼接后可能不含换行符。
+  const compact = (raw: string) => raw.replace(/[\u200b\s]+/g, '')
+  const compactExpected = compact(expected)
+  return compactExpected.length > 0 && compact(current).includes(compactExpected)
+}
+
 async function waitForEditableTextMatch(el: HTMLElement, text: string, maxMs = 400): Promise<boolean> {
   const start = Date.now()
   while (Date.now() - start < maxMs) {
     const current = readEditableText(el)
-    if (text.length === 0 ? current.trim() === '' : current.includes(text)) return true
+    if (editableTextMatches(current, text)) return true
     await sleep(25)
   }
-  return false
+  return editableTextMatches(readEditableText(el), text)
 }
 
 async function tryExecCommandInsert(el: HTMLElement, text: string): Promise<boolean> {
@@ -129,13 +171,15 @@ async function tryExecCommandInsert(el: HTMLElement, text: string): Promise<bool
     const ok = document.execCommand('insertText', false, text)
     if (!ok) return false
     const current = readEditableText(el)
-    if (text.length === 0 ? current.trim() === '' : current.includes(text)) return true
+    if (editableTextMatches(current, text)) return true
     // 真机实测（#53 M2B）：Kimi 使用 Lexical 编辑器（data-lexical-editor="true"），
     // execCommand('insertText') 会同步返回 true，但 DOM 文本要等异步 reconciler 提交后才出现；
     // 此时绝不能立即重跑第二遍 execCommand，否则会双写两遍。
     if (isLexicalEditor(el)) {
-      await waitForEditableTextMatch(el, text, 400)
-      return true
+      if (await waitForEditableTextMatch(el, text, 400)) return true
+      // 超时仍未精准匹配时，若编辑框实际有内容则视为已接收防双写；完全为空则返 false 让外层重试/降级。
+      const finalText = readEditableText(el).trim()
+      return text.length === 0 ? finalText === '' : finalText.length > 0
     }
     return false
   } catch {
@@ -150,23 +194,28 @@ async function tryExecCommandInsert(el: HTMLElement, text: string): Promise<bool
  * 3) 若 execCommand 不可用（如 jsdom 单测），降级写 textContent 并派发普通 Event('input')（不带 data）。
  */
 async function writeKimiComposer(el: HTMLElement, text: string): Promise<void> {
-  if (el instanceof HTMLTextAreaElement) {
-    writeNativeTextareaValue(el, text)
-    el.dispatchEvent(new Event('change', { bubbles: true }))
-    return
-  }
-
-  if (await tryExecCommandInsert(el, text)) return
-
+  const restoreClip = temporarilyUnclipComposer(el)
   try {
-    el.focus({ preventScroll: true })
-  } catch {
-    // 跨源 iframe 可能拦截主动 focus
-  }
-  if (await tryExecCommandInsert(el, text)) return
+    if (el instanceof HTMLTextAreaElement) {
+      writeNativeTextareaValue(el, text)
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+      return
+    }
 
-  el.textContent = text
-  el.dispatchEvent(new Event('input', { bubbles: true }))
+    if (await tryExecCommandInsert(el, text)) return
+
+    try {
+      el.focus({ preventScroll: true })
+    } catch {
+      // 跨源 iframe 可能拦截主动 focus
+    }
+    if (await tryExecCommandInsert(el, text)) return
+
+    el.textContent = text
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  } finally {
+    restoreClip()
+  }
 }
 
 function findComposerContainer(box: HTMLElement | null): HTMLElement | null {
@@ -196,6 +245,21 @@ function findSendButton(selectors: KimiSelectors): HTMLElement | null {
   const box = locateComposerInput(selectors.inputBox)
   const container = findComposerContainer(box)
   if (!container) return null
+
+  // 第 2 阶：兼容首页纯 div.send-button-container 图标按钮（无内层 <button>），含 <button> 时仍优先选 <button>。
+  const sendContainers = querySelectorAllDeep<HTMLElement>(container, 'div.send-button-container:not(.stop)')
+  for (const wrapper of sendContainers) {
+    if (!isVisibleElement(wrapper) || wrapper.classList.contains('stop')) continue
+    const innerButtons = querySelectorAllDeep<HTMLElement>(wrapper, 'button, [role="button"]')
+    if (innerButtons.length > 0) {
+      const enabledInner = innerButtons.find((btn) => isVisibleElement(btn) && !isButtonDisabled(btn) && !isStopMarker(btn))
+      if (enabledInner) return enabledInner
+      continue
+    }
+    if (!isButtonDisabled(wrapper) && !isStopMarker(wrapper)) return wrapper
+  }
+
+  // 第 3 阶：原有 container 内 button / [role="button"] 倒序排除辅助控件兜底。
   const buttons = querySelectorAllDeep<HTMLElement>(container, 'button, [role="button"]')
   for (let i = buttons.length - 1; i >= 0; i -= 1) {
     const btn = buttons[i]
@@ -211,6 +275,21 @@ function findSendButton(selectors: KimiSelectors): HTMLElement | null {
     return btn
   }
   return null
+}
+
+function hasSendButtonCandidate(selectors: KimiSelectors, container: HTMLElement): boolean {
+  if (querySelectorAllDeep<HTMLElement>(document, selectors.sendButton).length > 0) return true
+  if (querySelectorAllDeep<HTMLElement>(container, 'div.send-button-container').length > 0) return true
+  return querySelectorAllDeep<HTMLElement>(container, 'button, [role="button"]').some((btn) => {
+    const marker = [
+      btn.getAttribute('aria-label') ?? '',
+      btn.getAttribute('title') ?? '',
+      btn.getAttribute('data-testid') ?? '',
+      btn.className?.toString() ?? '',
+      btn.textContent ?? '',
+    ].join(' ')
+    return !KIMI_EXCLUDE_BUTTON_RE.test(marker)
+  })
 }
 
 function extractKimiResponseText(el: HTMLElement): string {
@@ -258,14 +337,16 @@ function hasVisibleCompletionActionBar(el: HTMLElement): boolean {
     .some((node) => isVisibleElement(node) && !el.contains(node))
 }
 
-async function waitForUploadReady(selectors: KimiSelectors, maxMs = 3000): Promise<void> {
+async function waitForUploadReady(selectors: KimiSelectors, maxMs = 8000): Promise<void> {
   const box = locateComposerInput(selectors.inputBox)
   const container = findComposerContainer(box)
   if (!container) return
   const start = Date.now()
   while (Date.now() - start < maxMs) {
     const uploading = container.querySelector(KIMI_UPLOAD_SPINNER_SELECTOR)
-    if (!uploading) return
+    if (!uploading) {
+      if (!hasSendButtonCandidate(selectors, container) || Boolean(findSendButton(selectors))) return
+    }
     await sleep(100)
   }
 }
@@ -403,7 +484,13 @@ export function createKimiAdapter(selectorOverrides?: SelectorOverrideMap): AIAd
       for (let attempt = 1; attempt <= 3; attempt += 1) {
         const activeBox = box.isConnected ? box : locateComposerInput(S.inputBox)
         if (activeBox) {
-          dispatchEnter(activeBox, 'keydown-keypress-keyup')
+          const restoreClip = temporarilyUnclipComposer(activeBox)
+          try {
+            if (image || attempt > 1) focusAndPlaceCaretAtEnd(activeBox)
+            dispatchEnter(activeBox, 'keydown-keypress-keyup')
+          } finally {
+            restoreClip()
+          }
           emitDiagnostic(diagnostics, {
             component: 'platform-adapter', operation: 'send-click', stage: 'clicked', eventStatus: 'succeeded',
             retryNumber: attempt,
@@ -431,7 +518,12 @@ export function createKimiAdapter(selectorOverrides?: SelectorOverrideMap): AIAd
         }
         const btn = findSendButton(S)
         if (btn) {
-          activateControl(btn)
+          const restoreBtnClip = temporarilyUnclipComposer(btn)
+          try {
+            activateControl(btn)
+          } finally {
+            restoreBtnClip()
+          }
           emitDiagnostic(diagnostics, {
             component: 'platform-adapter', operation: 'send-click', stage: 'clicked', eventStatus: 'succeeded',
             retryNumber: attempt,
