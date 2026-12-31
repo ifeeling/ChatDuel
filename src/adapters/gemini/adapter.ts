@@ -3,9 +3,10 @@ import { emitDiagnostic } from '../shared/diagnostics'
 import { attachImageToFileInput } from '../shared/file-input'
 import { attachFileWithFallback } from '../shared/attachment-evidence'
 import { waitForSendAccepted } from '../shared/dom-write'
-import { hasStopGeneratingButton } from '../shared/ds-doubao-shared'
-import { queryVisibleDeep } from '../shared/deep-query'
-import { locateComposerInput } from '../../content-scripts/native-composer-visibility'
+import { activateControl, hasStopGeneratingButton, isVisibleElement } from '../shared/ds-doubao-shared'
+import { closestDeep, parentAcross, querySelectorAllDeep, queryVisibleDeep } from '../shared/deep-query'
+import { locateComposerInput, temporarilyUnclipComposer } from '../../content-scripts/native-composer-visibility'
+import { buildDataTransferFromFile, dispatchPaste } from '../../lib/image-handler'
 import type { ConversationState } from '../../types'
 import { mergeSelectorOverrides, type SelectorOverrideMap } from '../../lib/remote-selector-config'
 import { cloneWithoutThinking, elementToMarkdownText } from '../../lib/dom-response-text'
@@ -70,46 +71,112 @@ function dispatchEnterKey(el: HTMLElement): void {
 
 
 
+const GEMINI_UPLOAD_PREVIEW_SELECTOR = [
+  'img',
+  'uploader-file-preview',
+  '[class*="file-preview" i]',
+  '[class*="image-preview" i]',
+  '[class*="thumbnail" i]',
+  '[data-testid*="preview" i]',
+  '[data-testid*="attachment" i]',
+].join(', ')
+
+const GEMINI_STOP_MARKER_RE = /停止|stop/i
+
+function isGeminiButtonDisabled(btn: HTMLElement): boolean {
+  if (btn instanceof HTMLButtonElement && btn.disabled) return true
+  if (btn.getAttribute('aria-disabled') === 'true' || btn.dataset.disabled === 'true') return true
+  return btn.classList.contains('disabled')
+}
+
+function isGeminiStopControl(btn: HTMLElement, selectors: GeminiSelectors): boolean {
+  if (btn.classList.contains('stop')) return true
+  try {
+    if (selectors.stopButton && btn.matches(selectors.stopButton)) return true
+  } catch {
+    // 远程覆盖选择器无效时继续走文案判定
+  }
+  const marker = `${btn.getAttribute('aria-label') ?? ''} ${btn.textContent ?? ''}`
+  return GEMINI_STOP_MARKER_RE.test(marker)
+}
+
+function queryGeminiSubmitButtons(selectors: GeminiSelectors, scope: ParentNode = document): HTMLElement[] {
+  const candidates = [
+    ...querySelectorAllDeep<HTMLElement>(scope, selectors.sendButton),
+    ...querySelectorAllDeep<HTMLElement>(scope, 'button.submit'),
+  ]
+  return [...new Set(candidates)].filter((btn) => isElementAvailable(btn) && !isGeminiStopControl(btn, selectors))
+}
+
+function findEnabledGeminiSubmitButton(selectors: GeminiSelectors, scope: ParentNode = document): HTMLElement | null {
+  return queryGeminiSubmitButtons(selectors, scope).find(
+    (btn) => isVisibleElement(btn) && !isGeminiButtonDisabled(btn),
+  ) ?? null
+}
+
+function findGeminiPreviewScopes(editor: HTMLElement): ParentNode[] {
+  const scopes = new Set<ParentNode>([editor])
+  const inputArea = closestDeep(editor, '.input-area-container')
+    ?? closestDeep(editor, '#input-engine-container')
+    ?? closestDeep(editor, 'input-container')
+    ?? closestDeep(editor, 'form')
+  if (inputArea) {
+    scopes.add(inputArea)
+    const parent = parentAcross(inputArea)
+    if (
+      parent
+      && parent !== editor.ownerDocument.body
+      && parent !== editor.ownerDocument.documentElement
+      && !parent.matches('main')
+      && !parent.querySelector('model-response, user-query')
+    ) {
+      scopes.add(parent)
+    }
+  }
+  return [...scopes]
+}
+
 // 把图片以 paste 事件 + clipboardData 方式注入 ql-editor(Quill 接管)
 // Gemini 用的是 Quill 富文本,paste 事件会触发 Quill 的内部 paste handler
 // (modules/clipboard),handler 会读取 clipboardData 里的 image/* item,
 // 转 base64 嵌入 Delta。文档明确支持这条路。
-async function pasteImageIntoEditor(file: File): Promise<boolean> {
-  const editor = locateComposerInput(DEFAULT_SELECTORS.inputBox)
+async function pasteImageIntoEditor(file: File, selectors: GeminiSelectors): Promise<boolean> {
+  const editor = locateComposerInput(selectors.inputBox)
   if (!editor) return false
-  // 必须 focus,Quill 的 paste 监听依赖光标位置
-  editor.focus()
-  // 等一个 tick
-  await sleep(50)
-
-  // 构造 DataTransfer,把 file 放进去
-  const dt = new DataTransfer()
-  dt.items.add(file)
-
-  // 派发 paste 事件,clipboardData 携带我们的文件
-  const evt = new ClipboardEvent('paste', {
-    bubbles: true,
-    cancelable: true,
-    clipboardData: dt,
-  } as unknown as ClipboardEventInit)
-  // 某些浏览器 ClipboardEvent 的 clipboardData 只读,Object.defineProperty 兜底
+  const restoreClip = temporarilyUnclipComposer(editor)
   try {
-    Object.defineProperty(evt, 'clipboardData', { value: dt, configurable: true })
-  } catch {/* ignore */}
-  editor.dispatchEvent(evt)
-  return true
+    // 必须 focus,Quill 的 paste 监听依赖光标位置
+    try {
+      editor.focus({ preventScroll: true })
+    } catch {
+      try {
+        editor.focus()
+      } catch {
+        // 跨源 iframe 可能拦截主动 focus
+      }
+    }
+    // 等一个 tick
+    await sleep(50)
+    dispatchPaste(editor, buildDataTransferFromFile(file))
+    return true
+  } finally {
+    restoreClip()
+  }
 }
 
 // 等 Gemini 上传流水线跑完。
-// 标志: ql-editor 里出现 <img> 子节点(图片被插到富文本里),或 input 出现缩略图
-async function waitForUploadReady(maxMs = 3000): Promise<void> {
-  const editor = locateComposerInput(DEFAULT_SELECTORS.inputBox)
+// 标志: ql-editor 或输入区/兄弟预览容器里出现缩略图，且（无按钮候选或提交按钮变为可用非禁用态）。
+async function waitForUploadReady(selectors: GeminiSelectors, maxMs = 8000): Promise<void> {
+  const editor = locateComposerInput(selectors.inputBox)
   if (!editor) return
   const start = Date.now()
   while (Date.now() - start < maxMs) {
-    // Gemini 把上传的图片以 <img> 节点插入 ql-editor
-    const hasImg = editor.querySelector('img')
-    if (hasImg) return
+    const scopes = findGeminiPreviewScopes(editor)
+    const hasPreview = scopes.some((scope) => querySelectorAllDeep(scope, GEMINI_UPLOAD_PREVIEW_SELECTOR).length > 0)
+    if (hasPreview) {
+      const hasSubmitCandidate = queryGeminiSubmitButtons(selectors).length > 0
+      if (!hasSubmitCandidate || Boolean(findEnabledGeminiSubmitButton(selectors))) return
+    }
     await sleep(100)
   }
 }
@@ -315,7 +382,7 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
         })
         try {
           await this.attachImage(image)
-          await waitForUploadReady()
+          await waitForUploadReady(S)
         } catch {
           emitDiagnostic(diagnostics, {
             component: 'platform-adapter', operation: 'attachment-prepare', stage: 'failed', eventStatus: 'failed',
@@ -354,7 +421,19 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
           }
           break
         }
-        dispatchEnterKey(activeBox)
+        const restoreClip = temporarilyUnclipComposer(activeBox)
+        try {
+          if (image || attempt > 1) {
+            try {
+              activeBox.focus({ preventScroll: true })
+            } catch {
+              // 跨源 iframe 可能拦截主动 focus
+            }
+          }
+          dispatchEnterKey(activeBox)
+        } finally {
+          restoreClip()
+        }
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'send-click', stage: 'clicked', eventStatus: 'succeeded', retryNumber: attempt,
         })
@@ -370,6 +449,28 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
             retryNumber: attempt, retryCount: attempt,
           })
           return
+        }
+        const submitBtn = findEnabledGeminiSubmitButton(S)
+        if (submitBtn) {
+          const restoreBtnClip = temporarilyUnclipComposer(submitBtn)
+          try {
+            activateControl(submitBtn)
+          } finally {
+            restoreBtnClip()
+          }
+          emitDiagnostic(diagnostics, {
+            component: 'platform-adapter', operation: 'send-click', stage: 'clicked', eventStatus: 'succeeded', retryNumber: attempt,
+          })
+          if (await waitForSendAccepted(
+            () => isSendAccepted(box, S, userCountBefore, responseCountBefore, last<HTMLElement>(S.lastResponse)),
+            1200,
+          )) {
+            emitDiagnostic(diagnostics, {
+              component: 'platform-adapter', operation: 'send-ack', stage: 'accepted', eventStatus: 'succeeded',
+              retryNumber: attempt, retryCount: attempt,
+            })
+            return
+          }
         }
         await sleep(250)
       }
@@ -387,11 +488,11 @@ export function createGeminiAdapter(selectorOverrides?: SelectorOverrideMap): AI
         if (await attachFileWithFallback(file, composer)) return
         throw new Error('gemini file upload failed')
       }
-      // 路径 1: 找原生 file input 并注入(ChatGPT 走这条)
-      if (await attachImageToFileInput(file)) return
+      // 路径 1: 若原生 file input 已在 DOM 则直接注入；不存在时 0ms 立刻切 paste（避免死等 5000ms）
+      if (await attachImageToFileInput(file, { maxMs: 0 })) return
       // 路径 2: Gemini 2026+ 把上传按钮封在 Angular xapfileselectortrigger 组件里,DOM 不暴露 file input。
       //   退而求其次:派发 paste 事件到 ql-editor,Quill 的 paste handler 会把图片作为 base64 嵌入。
-      if (await pasteImageIntoEditor(file)) return
+      if (await pasteImageIntoEditor(file, S)) return
       throw new Error('file input not found and paste fallback failed for image upload')
     },
 

@@ -16,7 +16,6 @@ import {
   hasStopGeneratingButton,
   isUserMessage,
   dispatchEnter,
-  hasPendingContent,
 } from '../shared/ds-doubao-shared'
 import { createResponseCursor, type ResponseCursor } from '../shared/response-cursor'
 import type { ConversationState } from '../../types'
@@ -487,10 +486,38 @@ function findSendControl(selectors: DeepSeekSelectors): HTMLElement | null {
   return null
 }
 
-// 「发送已被接受」判定：出现停止生成按钮，或输入框已清空（无待发内容）。
-// 供 triggerSend / sendMessage 的轮询与最终检查复用，避免两处写法漂移。
-function isSendAccepted(selectors: DeepSeekSelectors): boolean {
-  return hasStopGeneratingButton(selectors) || !hasPendingContent(selectors, false)
+function isSpecificDeepSeekChatUrl(href: string): boolean {
+  try {
+    const parsed = new URL(href)
+    return /^\/a\/chat\/s\/[^/]+/.test(parsed.pathname)
+  } catch {
+    return false
+  }
+}
+
+function boxHasPendingText(box: HTMLElement): boolean {
+  if (box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement) {
+    return (box.value?.trim() ?? '').length > 0
+  }
+  return false
+}
+
+// 「发送已被接受」判定：出现可见停止生成按钮、回答候选数增长、URL 切到具体会话，或输入框已清空。
+// 原输入框脱离文档时必须等到新输入框挂载且为空，绝不把 locateComposerInput() === null 单独判为 accepted。
+function isSendAccepted(
+  initialBox: HTMLElement,
+  selectors: DeepSeekSelectors,
+  responseCountBefore: number,
+  hrefBefore: string,
+): boolean {
+  if (hasStopGeneratingButton(selectors, { requireVisible: true })) return true
+  if (queryResponseCandidateElements(selectors, responseSelectorString(selectors)).length > responseCountBefore) return true
+  if (location.href !== hrefBefore && isSpecificDeepSeekChatUrl(location.href)) return true
+  if (!initialBox.isConnected) {
+    const liveBox = locateComposerInput(selectors.inputBox)
+    return !!liveBox && !boxHasPendingText(liveBox)
+  }
+  return !boxHasPendingText(initialBox)
 }
 
 const VISION_MODE_BUTTON_SELECTORS = 'button, [role="button"], [role="tab"], [role="radio"]'
@@ -889,12 +916,15 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
     async triggerSend() {
       const box = locateComposerInput(selectors.inputBox)
       if (box) {
+        const responseCountBefore = queryResponseCandidateElements(selectors, responseSelectorString(selectors)).length
+        const hrefBefore = location.href
         box.focus()
         await new Promise((resolve) => setTimeout(resolve, 50))
         // 尝试 Enter 键发送（参考 Gemini 的 waitForSendAccepted 检测）
         for (let attempt = 0; attempt < 3; attempt += 1) {
-          dispatchEnter(box, 'keydown-keypress-keyup')
-          if (await waitForSendAccepted(() => isSendAccepted(selectors))) return
+          const activeBox = box.isConnected ? box : locateComposerInput(selectors.inputBox)
+          if (activeBox) dispatchEnter(activeBox, 'keydown-keypress-keyup')
+          if (await waitForSendAccepted(() => isSendAccepted(box, selectors, responseCountBefore, hrefBefore))) return
           await new Promise((resolve) => setTimeout(resolve, 250))
         }
         // Enter 方案失败，回退到按钮点击
@@ -990,12 +1020,17 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
       }
       currentBox.focus()
       await new Promise((resolve) => setTimeout(resolve, 50))
+      const responseCountBefore = queryResponseCandidateElements(selectors, responseSelectorString(selectors)).length
+      const hrefBefore = location.href
       for (let attempt = 1; attempt <= 3; attempt += 1) {
-        dispatchEnter(currentBox, 'keydown-keypress-keyup')
-        emitDiagnostic(diagnostics, {
-          component: 'platform-adapter', operation: 'send-click', stage: 'clicked', eventStatus: 'succeeded', retryNumber: attempt,
-        })
-        if (await waitForSendAccepted(() => isSendAccepted(selectors))) {
+        const activeBox = currentBox.isConnected ? currentBox : locateComposerInput(selectors.inputBox)
+        if (activeBox) {
+          dispatchEnter(activeBox, 'keydown-keypress-keyup')
+          emitDiagnostic(diagnostics, {
+            component: 'platform-adapter', operation: 'send-click', stage: 'clicked', eventStatus: 'succeeded', retryNumber: attempt,
+          })
+        }
+        if (await waitForSendAccepted(() => isSendAccepted(currentBox, selectors, responseCountBefore, hrefBefore))) {
           emitDiagnostic(diagnostics, {
             component: 'platform-adapter', operation: 'send-ack', stage: 'accepted', eventStatus: 'succeeded',
             retryNumber: attempt, retryCount: attempt,
@@ -1010,7 +1045,7 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
         emitDiagnostic(diagnostics, {
           component: 'platform-adapter', operation: 'send-click', stage: 'clicked', eventStatus: 'succeeded', retryNumber: 4,
         })
-        if (isSendAccepted(selectors)) {
+        if (isSendAccepted(currentBox, selectors, responseCountBefore, hrefBefore)) {
           emitDiagnostic(diagnostics, {
             component: 'platform-adapter', operation: 'send-ack', stage: 'accepted', eventStatus: 'succeeded', retryNumber: 4, retryCount: 4,
           })
@@ -1056,7 +1091,7 @@ export function createDeepSeekAdapter(selectorOverrides?: SelectorOverrideMap): 
       })
       if (!hasInputBox) return { status: 'error', errorMessage: 'DeepSeek 输入框未识别', stopButtonDetected: false }
       const lastResponse = getResponseTextWithFallback(selectors, responseCursor)
-      const hasStopButton = hasStopGeneratingButton(selectors)
+      const hasStopButton = hasStopGeneratingButton(selectors, { requireVisible: true })
       const state: ConversationState = hasStopButton
         ? { status: 'streaming', lastResponse, stopButtonDetected: true }
         : lastResponse
