@@ -1,6 +1,6 @@
 {
-  "version": "2026.12",
-  "lastVerified": "2026-12-30",
+  "version": "2026.12.2",
+  "lastVerified": "2026-12-31",
   "selectors": {
     "inputBox": "div.chat-input-editor[contenteditable='true'][role='textbox'], div.chat-input-editor[contenteditable='true'], div[contenteditable='true'][role='textbox']",
     "sendButton": "button[data-testid='send-button'], div.send-button-container button, button.send-button, button[aria-label*='发送'], button[aria-label*='send' i], button[type='submit']",
@@ -9,7 +9,7 @@
     "userMessage": ".segment-user, [class*='user-content' i], [data-testid*='user' i]",
     "rateLimitToast": "[role='alert']",
     "continueButton": "button[aria-label*='继续生成'], button[aria-label*='Continue' i]",
-    "stopButton": "button[data-testid='stop-button'], div.send-button-container.stop button, button.stop-button, button[class*='stop' i], [role='button'][class*='stop' i], button[aria-label*='停止'], button[aria-label*='stop' i]",
+    "stopButton": "button[data-testid='stop-button'], div.send-button-container.stop, div.send-button-container.stop button, button.stop-button, button[class*='stop' i], [role='button'][class*='stop' i], button[aria-label*='停止'], button[aria-label*='stop' i]",
     "loggedIn": "[class*='user-avatar' i], img[alt*='avatar' i], [class*='avatar' i]",
     "fileInput": "input[type='file'].hidden-input, input[type='file']"
   }

@@ -24,7 +24,13 @@ import {
   buildInlineTextPrompt,
   type PreparedAttachment,
 } from '../lib/file-handler'
-import { createSessionRecord } from '../lib/session-record'
+import {
+  applyBackfilledResponses,
+  createSessionRecord,
+  isMoreCompleteCapturedResponse,
+  isNewCapturedResponse,
+  normalizeCapturedResponse,
+} from '../lib/session-record'
 import {
   isPlatformStateSafeToResume,
   pauseReasonFor,
@@ -69,6 +75,42 @@ export const SILENT_RECHECK_REQUIRED_CONSECUTIVE_SAFE = 2
 export const PAUSE_RECHECK_READ_TIMEOUT_MS = 2_000
 /** 「再观察 60 秒」观察窗口时长（毫秒）。 */
 export const PAUSE_OBSERVATION_WINDOW_MS = 60_000
+/** 暂停后后台静默巡检前段高频间隔（10 秒，前 6 轮：10s~60s）。 */
+export const PAUSE_PATROL_FAST_INTERVAL_MS = 10_000
+/** 暂停后后台静默巡检后段低频间隔（20 秒，后 9 轮：80s~240s）。 */
+export const PAUSE_PATROL_SLOW_INTERVAL_MS = 20_000
+/** 后台静默巡检高频阶段轮次数。 */
+export const PAUSE_PATROL_FAST_ROUNDS = 6
+/** 首次安全或刚从无正文出现新正文时的快速复核间隔（3 秒，吸收 Kimi/豆包一拍延迟）。 */
+export const PAUSE_PATROL_QUICK_CONFIRM_MS = 3_000
+/** 后台静默巡检总时长硬上限（4 分钟）。 */
+export const PAUSE_PATROL_MAX_DURATION_MS = 240_000
+/** 后台静默巡检常规轮次上限（6 轮 10s + 9 轮 20s = 15 轮）。 */
+export const PAUSE_PATROL_MAX_REGULAR_ROUNDS = 15
+/** 后台静默巡检单平台判定收敛所需连续安全次数。 */
+export const PAUSE_PATROL_REQUIRED_CONSECUTIVE_SAFE = 2
+/** 允许启动暂停后后台静默巡检的暂停原因集合（绝不含 user-stopped / all-sends-failed 等）。 */
+const AUTO_PATROL_PAUSE_REASONS: ReadonlySet<QueuePauseReason> = new Set([
+  'uncertain',
+  'capture-timeout',
+  'capture-interrupted',
+])
+
+interface PausedBackfillMeta {
+  baselineText: string
+  baselineTurn?: number
+  kind: 'missing' | 'force-captured'
+  previousCapturedText?: string
+  backfilled: boolean
+}
+
+interface PausedBackfillContext {
+  sessionId: string
+  taskId: string
+  sentPrompt: string
+  conversationUrlsAtSend: Partial<Record<AIPlatform, string>>
+  platforms: Partial<Record<AIPlatform, PausedBackfillMeta>>
+}
 
 /** 一次面板状态更新：哪个平台、什么级别、哪条文案键。翻译与渲染由页面负责。 */
 export interface PanelStatusUpdate {
@@ -275,6 +317,8 @@ export interface QuestionSendCoordinatorDependencies {
   onQueueChanged(): void
   /** 任务结束而历史未保存：页面暂存会话并保留既有日志。 */
   onHistoryUnsaved(payload: { taskId: string; session: Session }): void
+  /** 暂停恢复（后台巡检/手动重查/观察到期/关面板）成功补存历史回答后触发，供页面实时刷新已打开的历史弹窗。 */
+  onHistoryBackfilled?(payload: { sessionId: string; platforms: AIPlatform[] }): void
   /** 平台当前是否仍开启（用于剔除已关闭面板，避免复核触发后台重载）。 */
   isPlatformEnabled?(platform: AIPlatform): boolean
   // ---------- 仅测试用的计时覆盖，生产默认使用真实计时 ----------
@@ -307,7 +351,9 @@ export interface QuestionSendCoordinator {
   resumeFromPause(): boolean
   /** 面板被关闭/禁用时联动移出暂停目标，避免死锁与后台幽灵重载。 */
   handlePlatformDisabled(platform: AIPlatform): void
-  /** 页面销毁时清理观察定时器与进行中的复核任务。 */
+  /** 当前是否正在执行暂停后有界后台静默巡检（供状态文案槽位提示用）。 */
+  isBackgroundPatrolActive(): boolean
+  /** 页面销毁时清理观察定时器、后台巡检定时器与进行中的复核任务。 */
   dispose(): void
 }
 
@@ -362,6 +408,21 @@ export function createQuestionSendCoordinator(
   let recheckInFlight: Promise<boolean> | null = null
   // 「再观察 60 秒」真实定时器句柄。
   let observationTimerId: ReturnType<typeof setTimeout> | null = null
+  // 暂停后后台静默巡检定时器与状态（仅针对 uncertain / capture-timeout / capture-interrupted）。
+  let backgroundPatrolTimerId: ReturnType<typeof setTimeout> | null = null
+  let backgroundPatrolActive = false
+  let patrolStartedAt = 0
+  let patrolRegularRounds = 0
+  let patrolBackfilledAny = false
+  let patrolPauseReason: QueuePauseReason | null = null
+  const patrolPendingPlatforms = new Set<AIPlatform>()
+  const patrolConvergedPlatforms = new Set<AIPlatform>()
+  const patrolShortCircuitedPlatforms = new Set<AIPlatform>()
+  const patrolConsecutiveSafe = new Map<AIPlatform, number>()
+  const patrolLastText = new Map<AIPlatform, string>()
+  // 当前暂停批次的补存上下文与串行写锁（防多平台并发 read-modify-write 丢失更新）。
+  let pausedBackfillContext: PausedBackfillContext | null = null
+  let historyWriteChain: Promise<void> = Promise.resolve()
   // 本轮仍处于核验/不确定黄灯状态的平台集合，确认全部安全时统一切回绿灯「已完成」。
   const uncertainPanelPlatforms = new Set<AIPlatform>()
 
@@ -423,11 +484,197 @@ export function createQuestionSendCoordinator(
     observationTimerId = null
   }
 
-  function cancelRecovery(resetRecheckPassed = true): void {
+  function clearBackgroundPatrolTimer(): void {
+    if (backgroundPatrolTimerId === null) return
+    clearTimerFn(backgroundPatrolTimerId)
+    backgroundPatrolTimerId = null
+  }
+
+  function resetPatrolState(): void {
+    clearBackgroundPatrolTimer()
+    backgroundPatrolActive = false
+    patrolStartedAt = 0
+    patrolRegularRounds = 0
+    patrolBackfilledAny = false
+    patrolPauseReason = null
+    patrolPendingPlatforms.clear()
+    patrolConvergedPlatforms.clear()
+    patrolShortCircuitedPlatforms.clear()
+    patrolConsecutiveSafe.clear()
+    patrolLastText.clear()
+  }
+
+  function stopBackgroundPatrol(): void {
+    clearBackgroundPatrolTimer()
+    backgroundPatrolActive = false
+  }
+
+  function cancelRecovery(resetRecheckPassed = true, clearBackfillContext = false): void {
     recoveryEpoch += 1
     clearObservationTimer()
+    clearBackgroundPatrolTimer()
+    backgroundPatrolActive = false
     recheckInFlight = null
-    if (resetRecheckPassed) recheckPassed = false
+    if (resetRecheckPassed) {
+      recheckPassed = false
+      resetPatrolState()
+    }
+    if (clearBackfillContext) {
+      pausedBackfillContext = null
+    }
+  }
+
+  function enqueueHistoryWrite<T>(operation: () => Promise<T>): Promise<T> {
+    const run = historyWriteChain.then(operation, operation)
+    historyWriteChain = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  function buildPausedBackfillContext(
+    result: AnswerCollectionTaskResult,
+    conversationUrlsAtSend: Partial<Record<AIPlatform, string>>,
+    alreadySettledForcePlatforms: ReadonlySet<AIPlatform> = new Set(),
+  ): PausedBackfillContext | null {
+    const platforms: Partial<Record<AIPlatform, PausedBackfillMeta>> = {}
+    for (const platform of result.session.targetPlatforms) {
+      const platformResult = result.platforms[platform]
+      if (!platformResult) continue
+      // 闸门 4：send-failed / user-stopped / 正常 captured 严格排除，绝不误补。
+      if (
+        platformResult.status === 'uncertain'
+        || platformResult.status === 'capture-timeout'
+        || platformResult.status === 'capture-interrupted'
+      ) {
+        platforms[platform] = {
+          baselineText: result.baselines?.[platform] ?? '',
+          baselineTurn: result.baselineTurns?.[platform],
+          kind: 'missing',
+          backfilled: false,
+        }
+      } else if (
+        platformResult.status === 'captured'
+        && platformResult.forceCaptured === true
+        && !alreadySettledForcePlatforms.has(platform)
+      ) {
+        platforms[platform] = {
+          baselineText: result.baselines?.[platform] ?? '',
+          baselineTurn: result.baselineTurns?.[platform],
+          kind: 'force-captured',
+          previousCapturedText: platformResult.text,
+          backfilled: false,
+        }
+      }
+    }
+    if (Object.keys(platforms).length === 0) return null
+    return {
+      sessionId: result.session.id,
+      taskId: result.id,
+      sentPrompt: result.session.sentPrompt,
+      conversationUrlsAtSend: { ...conversationUrlsAtSend },
+      platforms,
+    }
+  }
+
+  function hasPlatformConvergedInPause(platform: AIPlatform): boolean {
+    return patrolConvergedPlatforms.has(platform)
+  }
+
+  async function backfillPlatformResponse(
+    platform: AIPlatform,
+    state: ConversationStateResult,
+    ctx: PausedBackfillContext | null,
+    epoch: number,
+    allowReestablish: boolean,
+  ): Promise<boolean> {
+    if (!ctx) return false
+    const meta = ctx.platforms[platform]
+    // 闸门 4：仅允许补存清单内且未补存过的问题平台。
+    if (!meta || meta.backfilled) return false
+
+    // 完整正文抓取：state.lastResponse 优先，为空时走 readLastResponse(3000) 显式兜底。
+    let rawText = state.lastResponse?.trim() ?? ''
+    if (!rawText) {
+      const responseRead = await deps.communication.readLastResponse(platform, 3000, { allowReestablish })
+      if (epoch !== recoveryEpoch) return false
+      if (!responseRead.error && responseRead.text.trim()) {
+        rawText = responseRead.text
+      }
+    }
+    const normalized = rawText ? normalizeCapturedResponse(platform, rawText) : ''
+    if (!normalized) return false
+
+    // 闸门 1：防旧回答串台（含 Claude 回声过滤与 turnAdvanced 支持）。
+    const echoGuardPrompt = platform === 'claude' ? ctx.sentPrompt : undefined
+    const sameTurnEcho = !!echoGuardPrompt && normalized.trim() === echoGuardPrompt.trim()
+    if (sameTurnEcho) return false
+    const turnAdvanced = typeof state.assistantCount === 'number'
+      && typeof meta.baselineTurn === 'number'
+      && state.assistantCount > meta.baselineTurn
+      && state.status === 'finished'
+      && normalized.length > 0
+    if (!isNewCapturedResponse(normalized, meta.baselineText, echoGuardPrompt) && !turnAdvanced) {
+      return false
+    }
+    if (
+      meta.kind === 'force-captured'
+      && !isMoreCompleteCapturedResponse(normalized, meta.previousCapturedText)
+    ) {
+      meta.backfilled = true
+      return false
+    }
+
+    // 闸门 3：防暂停期用户手工多轮续聊或切换新会话 URL 导致串台。
+    if (
+      typeof state.assistantCount === 'number'
+      && typeof meta.baselineTurn === 'number'
+      && state.assistantCount > meta.baselineTurn + 1
+    ) {
+      meta.backfilled = true
+      return false
+    }
+    const sentUrl = ctx.conversationUrlsAtSend[platform]
+    if (sentUrl && isSpecificConversationUrl(platform, sentUrl)) {
+      const currentUrl = await deps.communication.readConversationUrl(platform, 1500).catch(() => '')
+      if (epoch !== recoveryEpoch) return false
+      if (isSpecificConversationUrl(platform, currentUrl) && currentUrl !== sentUrl) {
+        meta.backfilled = true
+        return false
+      }
+    }
+
+    // 闸门 2：串行写锁 + 写前现读 history.get，记录已被删除时绝不复活。
+    let wrote = false
+    try {
+      wrote = await enqueueHistoryWrite(async () => {
+        if (epoch !== recoveryEpoch) return false
+        const latest = await deps.history.get(ctx.sessionId)
+        if (!latest) return false
+        const allowOverwritePlatforms = meta.kind === 'force-captured'
+          ? new Set<AIPlatform>([platform])
+          : undefined
+        const updated = applyBackfilledResponses(
+          latest,
+          { [platform]: normalized },
+          { allowOverwritePlatforms },
+          currentNow(),
+        )
+        if (updated === latest) return false
+        await deps.history.update(updated)
+        return true
+      })
+    } catch {
+      return false
+    }
+
+    if (!wrote) return false
+    meta.backfilled = true
+    // 闸门 5：通知页面实时刷新已打开的历史弹窗。
+    try {
+      deps.onHistoryBackfilled?.({ sessionId: ctx.sessionId, platforms: [platform] })
+    } catch {
+      // 历史弹窗刷新通知异常不影响补存结果。
+    }
+    return true
   }
 
   function markUncertainPanelsDone(): void {
@@ -497,27 +744,274 @@ export function createQuestionSendCoordinator(
     return { ...result, platforms }
   }
 
-  function settleSafeRecheck(epoch: number): boolean {
+  function settleSafeRecheck(epoch: number, backfilled = false): boolean {
     if (epoch !== recoveryEpoch) return false
     const snapshot = deps.queue.snapshot()
     if (snapshot.status !== 'paused' || !snapshot.pauseReason || snapshot.pauseReason === 'history-unsaved') {
       return false
     }
+    stopBackgroundPatrol()
     markUncertainPanelsDone()
+    pausedBackfillContext = null
     const now = currentNow()
     const observationElapsed = snapshot.resumeBlockedUntil === null || now >= snapshot.resumeBlockedUntil
     if (snapshot.items.length === 0 && observationElapsed) {
       clearObservationTimer()
       deps.queue.resume(now)
+      resetPatrolState()
       recheckPassed = false
       deps.onQueueChanged()
-      deps.onToast({ level: 'success', durationMs: 3000, messageKey: 'queue.recheckAutoResumed' })
+      deps.onToast({
+        level: 'success',
+        durationMs: 3000,
+        messageKey: backfilled ? 'queue.recheckBackfilledAutoResumed' : 'queue.recheckAutoResumed',
+      })
       return true
     }
     recheckPassed = true
     deps.onQueueChanged()
-    deps.onToast({ level: 'success', durationMs: 4000, messageKey: 'queue.recheckClear' })
+    deps.onToast({
+      level: 'success',
+      durationMs: 4000,
+      messageKey: backfilled ? 'queue.recheckBackfilledClear' : 'queue.recheckClear',
+    })
     return true
+  }
+
+  function canScheduleNextPatrolDelay(delayMs: number): boolean {
+    if (!backgroundPatrolActive) return false
+    const elapsedMs = currentNow() - patrolStartedAt
+    if (elapsedMs >= PAUSE_PATROL_MAX_DURATION_MS) return false
+    return elapsedMs + delayMs <= PAUSE_PATROL_MAX_DURATION_MS
+  }
+
+  function scheduleNextBackgroundPatrol(epoch: number, delayMs: number): boolean {
+    clearBackgroundPatrolTimer()
+    if (epoch !== recoveryEpoch || !backgroundPatrolActive) return false
+    if (!canScheduleNextPatrolDelay(delayMs)) {
+      stopBackgroundPatrol()
+      deps.onQueueChanged()
+      return false
+    }
+    backgroundPatrolTimerId = setTimerFn(() => {
+      backgroundPatrolTimerId = null
+      if (epoch !== recoveryEpoch) return
+      void runBackgroundPatrolTick(epoch)
+    }, delayMs)
+    return true
+  }
+
+  function resumePatrolAfterManualRecheck(epoch: number, quickConfirm: boolean): void {
+    const snapshot = deps.queue.snapshot()
+    if (
+      epoch !== recoveryEpoch
+      || snapshot.status !== 'paused'
+      || !patrolPauseReason
+      || !AUTO_PATROL_PAUSE_REASONS.has(patrolPauseReason)
+      || patrolPendingPlatforms.size === 0
+      || snapshot.resumeBlockedUntil !== null && currentNow() < snapshot.resumeBlockedUntil
+    ) {
+      return
+    }
+    const elapsedMs = currentNow() - patrolStartedAt
+    if (elapsedMs >= PAUSE_PATROL_MAX_DURATION_MS || patrolRegularRounds >= PAUSE_PATROL_MAX_REGULAR_ROUNDS) {
+      stopBackgroundPatrol()
+      deps.onQueueChanged()
+      return
+    }
+    backgroundPatrolActive = true
+    const nextDelay = quickConfirm
+      ? PAUSE_PATROL_QUICK_CONFIRM_MS
+      : (patrolRegularRounds < PAUSE_PATROL_FAST_ROUNDS ? PAUSE_PATROL_FAST_INTERVAL_MS : PAUSE_PATROL_SLOW_INTERVAL_MS)
+    if (scheduleNextBackgroundPatrol(epoch, nextDelay)) {
+      deps.onQueueChanged()
+    }
+  }
+
+  async function runBackgroundPatrolTick(epoch: number): Promise<void> {
+    if (epoch !== recoveryEpoch || !backgroundPatrolActive) return
+    if (recheckInFlight) return
+    const snapshot = deps.queue.snapshot()
+    if (
+      snapshot.status !== 'paused'
+      || !snapshot.pauseReason
+      || !AUTO_PATROL_PAUSE_REASONS.has(snapshot.pauseReason)
+    ) {
+      stopBackgroundPatrol()
+      deps.onQueueChanged()
+      return
+    }
+    // 剔除已被关闭的平台。
+    for (const platform of [...patrolPendingPlatforms]) {
+      if (!isPlatformEnabled(platform)) {
+        patrolPendingPlatforms.delete(platform)
+        patrolConsecutiveSafe.delete(platform)
+        patrolLastText.delete(platform)
+        deps.queue.removePausedTargetPlatform(platform)
+        uncertainPanelPlatforms.delete(platform)
+      }
+    }
+    const pendingList = [...patrolPendingPlatforms]
+    if (pendingList.length === 0) {
+      stopBackgroundPatrol()
+      if (patrolShortCircuitedPlatforms.size === 0) {
+        settleSafeRecheck(epoch, patrolBackfilledAny)
+      } else {
+        deps.onQueueChanged()
+      }
+      return
+    }
+
+    let tickPromise: Promise<boolean> | null = null
+    tickPromise = (async (): Promise<boolean> => {
+      try {
+        // 后台静默巡检必须传 allowReestablish: false，严禁悄悄强刷未就绪或失效的 AI 面板。
+        const entries = await Promise.all(
+          pendingList.map(async (platform) => [
+            platform,
+            await deps.communication.readConversationState(platform, PAUSE_RECHECK_READ_TIMEOUT_MS, {
+              allowReestablish: false,
+            }),
+          ] as const),
+        )
+        if (epoch !== recoveryEpoch || !backgroundPatrolActive) return false
+        const currentSnapshot = deps.queue.snapshot()
+        if (currentSnapshot.status !== 'paused' || !currentSnapshot.pauseReason) {
+          stopBackgroundPatrol()
+          return false
+        }
+
+        let shouldQuickConfirm = false
+        for (const [platform, state] of entries) {
+          if (!isPlatformEnabled(platform)) {
+            patrolPendingPlatforms.delete(platform)
+            patrolConsecutiveSafe.delete(platform)
+            patrolLastText.delete(platform)
+            deps.queue.removePausedTargetPlatform(platform)
+            uncertainPanelPlatforms.delete(platform)
+            continue
+          }
+          // 确定性短路：未登录或官方标签页不可用立刻移出自动巡检，保留暂停条交用户处理。
+          if (state.needsLogin === true || state.diagnosticErrorCode === 'official-tab-unavailable') {
+            patrolPendingPlatforms.delete(platform)
+            patrolShortCircuitedPlatforms.add(platform)
+            patrolConsecutiveSafe.delete(platform)
+            continue
+          }
+
+          const prevText = patrolLastText.get(platform) ?? ''
+          const observedText = state.lastResponse?.trim() ?? ''
+          const appearedNewText = prevText === '' && observedText.length > 0
+          patrolLastText.set(platform, observedText)
+          if (appearedNewText) {
+            shouldQuickConfirm = true
+          }
+
+          if (isPlatformStateSafeToResume([state])) {
+            const prevStreak = patrolConsecutiveSafe.get(platform) ?? 0
+            const streak = prevStreak >= 1 && prevText === observedText ? prevStreak + 1 : 1
+            patrolConsecutiveSafe.set(platform, streak)
+            if (streak >= PAUSE_PATROL_REQUIRED_CONSECUTIVE_SAFE) {
+              const backfilled = await backfillPlatformResponse(
+                platform,
+                state,
+                pausedBackfillContext,
+                epoch,
+                false,
+              )
+              if (epoch !== recoveryEpoch) return false
+              if (backfilled) patrolBackfilledAny = true
+              // 逐平台收敛：原本黄灯存疑平台或本次成功补存的平台立刻切绿「已完成」。
+              if (uncertainPanelPlatforms.has(platform) || backfilled) {
+                deps.onPanelStatus({
+                  platform,
+                  level: 'ok',
+                  messageKey: 'send.statusDone',
+                })
+                uncertainPanelPlatforms.delete(platform)
+              }
+              patrolPendingPlatforms.delete(platform)
+              patrolConvergedPlatforms.add(platform)
+            } else {
+              shouldQuickConfirm = true
+            }
+          } else {
+            patrolConsecutiveSafe.set(platform, 0)
+          }
+        }
+
+        if (patrolPendingPlatforms.size === 0) {
+          stopBackgroundPatrol()
+          if (patrolShortCircuitedPlatforms.size === 0) {
+            return settleSafeRecheck(epoch, patrolBackfilledAny)
+          }
+          deps.onQueueChanged()
+          return false
+        }
+
+        const elapsedMs = currentNow() - patrolStartedAt
+        if (elapsedMs >= PAUSE_PATROL_MAX_DURATION_MS) {
+          stopBackgroundPatrol()
+          deps.onQueueChanged()
+          return false
+        }
+        if (shouldQuickConfirm) {
+          if (elapsedMs + PAUSE_PATROL_QUICK_CONFIRM_MS <= PAUSE_PATROL_MAX_DURATION_MS) {
+            scheduleNextBackgroundPatrol(epoch, PAUSE_PATROL_QUICK_CONFIRM_MS)
+            return false
+          }
+          stopBackgroundPatrol()
+          deps.onQueueChanged()
+          return false
+        }
+
+        patrolRegularRounds += 1
+        if (patrolRegularRounds >= PAUSE_PATROL_MAX_REGULAR_ROUNDS) {
+          stopBackgroundPatrol()
+          deps.onQueueChanged()
+          return false
+        }
+        const nextDelay = patrolRegularRounds < PAUSE_PATROL_FAST_ROUNDS
+          ? PAUSE_PATROL_FAST_INTERVAL_MS
+          : PAUSE_PATROL_SLOW_INTERVAL_MS
+        scheduleNextBackgroundPatrol(epoch, nextDelay)
+        return false
+      } finally {
+        if (epoch === recoveryEpoch && recheckInFlight === tickPromise) {
+          recheckInFlight = null
+        }
+      }
+    })()
+
+    recheckInFlight = tickPromise
+    await tickPromise
+  }
+
+  function enterPausedRecovery(
+    result: AnswerCollectionTaskResult,
+    pauseReason: QueuePauseReason,
+    conversationUrlsAtSend: Partial<Record<AIPlatform, string>>,
+    alreadySettledForcePlatforms: ReadonlySet<AIPlatform> = new Set(),
+  ): void {
+    resetPatrolState()
+    pausedBackfillContext = buildPausedBackfillContext(
+      result,
+      conversationUrlsAtSend,
+      alreadySettledForcePlatforms,
+    )
+    if (!AUTO_PATROL_PAUSE_REASONS.has(pauseReason) || !pausedBackfillContext) return
+    for (const platform of Object.keys(pausedBackfillContext.platforms) as AIPlatform[]) {
+      if (isPlatformEnabled(platform)) {
+        patrolPendingPlatforms.add(platform)
+      }
+    }
+    if (patrolPendingPlatforms.size === 0) return
+    patrolPauseReason = pauseReason
+    patrolStartedAt = currentNow()
+    patrolRegularRounds = 0
+    backgroundPatrolActive = true
+    const epoch = recoveryEpoch
+    scheduleNextBackgroundPatrol(epoch, PAUSE_PATROL_FAST_INTERVAL_MS)
   }
 
   function runPauseRecheck(source: 'manual' | 'observation' | 'panel-close'): Promise<boolean> {
@@ -526,12 +1020,17 @@ export function createQuestionSendCoordinator(
     if (snapshot.status !== 'paused' || !snapshot.pauseReason || snapshot.pauseReason === 'history-unsaved') {
       return Promise.resolve(false)
     }
+    clearBackgroundPatrolTimer()
     const epoch = recoveryEpoch
-    const platforms = stripDisabledPausedTargets()
+    const allEnabled = stripDisabledPausedTargets()
+    const platforms = allEnabled.filter((platform) => !hasPlatformConvergedInPause(platform))
     if (platforms.length === 0) {
-      return Promise.resolve(settleSafeRecheck(epoch))
+      return Promise.resolve(settleSafeRecheck(epoch, patrolBackfilledAny))
     }
-    const promise = (async () => {
+    let promise: Promise<boolean> | null = null
+    promise = (async () => {
+      let backfilledInRun = patrolBackfilledAny
+      let shouldQuickConfirmOnResume = false
       try {
         const entries = await Promise.all(
           platforms.map(async (platform) => [
@@ -552,22 +1051,52 @@ export function createQuestionSendCoordinator(
         for (const [platform, state] of entries) {
           if (isPlatformEnabled(platform)) {
             stillEnabledStates.push(state)
+            const prevText = patrolLastText.get(platform) ?? ''
+            const observedText = state.lastResponse?.trim() ?? ''
+            if (prevText === '' && observedText.length > 0) {
+              shouldQuickConfirmOnResume = true
+            }
+            patrolLastText.set(platform, observedText)
+            if (isPlatformStateSafeToResume([state])) {
+              const backfilled = await backfillPlatformResponse(
+                platform,
+                state,
+                pausedBackfillContext,
+                epoch,
+                true,
+              )
+              if (epoch !== recoveryEpoch) return false
+              if (backfilled) {
+                backfilledInRun = true
+                patrolBackfilledAny = true
+                deps.onPanelStatus({
+                  platform,
+                  level: 'ok',
+                  messageKey: 'send.statusDone',
+                })
+                uncertainPanelPlatforms.delete(platform)
+              }
+            }
           } else {
             deps.queue.removePausedTargetPlatform(platform)
             uncertainPanelPlatforms.delete(platform)
+            patrolPendingPlatforms.delete(platform)
           }
         }
         if (stillEnabledStates.length === 0 || isPlatformStateSafeToResume(stillEnabledStates)) {
-          return settleSafeRecheck(epoch)
+          return settleSafeRecheck(epoch, backfilledInRun)
         }
         recheckPassed = false
         deps.onQueueChanged()
+        if (source === 'manual') {
+          resumePatrolAfterManualRecheck(epoch, shouldQuickConfirmOnResume)
+        }
         if (source !== 'panel-close') {
           deps.onToast({ level: 'warn', durationMs: 6000, messageKey: 'queue.recheckGenerating' })
         }
         return false
       } finally {
-        if (epoch === recoveryEpoch) {
+        if (epoch === recoveryEpoch && recheckInFlight === promise) {
           recheckInFlight = null
         }
       }
@@ -674,8 +1203,13 @@ export function createQuestionSendCoordinator(
   }
 
   // ---------- 会话网址快照 ----------
-  // 发送结算后延时两次拍摄会话网址，落盘为官网会话记录。
-  async function saveConversationSnapshot(title: string, platforms: AIPlatform[]): Promise<void> {
+  // 发送结算后延时两次拍摄会话网址，落盘为官网会话记录，并同步记录供暂停补存校验防切会话。
+  async function saveConversationSnapshot(
+    title: string,
+    platforms: AIPlatform[],
+    taskId: string,
+    taskConversationUrls: Partial<Record<AIPlatform, string>>,
+  ): Promise<void> {
     const entries = await Promise.all(
       platforms.map(async (platform) => {
         if (platform === 'deepseek') {
@@ -688,6 +1222,12 @@ export function createQuestionSendCoordinator(
     const platformUrls = Object.fromEntries(
       entries.filter(([platform, url]) => isSpecificConversationUrl(platform, url)),
     ) as Partial<Record<AIPlatform, string>>
+    for (const [platform, url] of Object.entries(platformUrls) as Array<[AIPlatform, string]>) {
+      taskConversationUrls[platform] = url
+      if (pausedBackfillContext?.taskId === taskId && !pausedBackfillContext.conversationUrlsAtSend[platform]) {
+        pausedBackfillContext.conversationUrlsAtSend[platform] = url
+      }
+    }
     if (Object.keys(platformUrls).length === 0) return
 
     await deps.saveConversationEntry({
@@ -701,11 +1241,16 @@ export function createQuestionSendCoordinator(
     })
   }
 
-  function scheduleConversationSnapshot(title: string, platforms: AIPlatform[]): void {
+  function scheduleConversationSnapshot(
+    title: string,
+    platforms: AIPlatform[],
+    taskId: string,
+    taskConversationUrls: Partial<Record<AIPlatform, string>>,
+  ): void {
     const activeTargets = platforms.filter((platform) => deps.supportsEmbed(platform))
     if (activeTargets.length === 0) return
-    setTimeout(() => void saveConversationSnapshot(title, activeTargets), 1500)
-    setTimeout(() => void saveConversationSnapshot(title, activeTargets), 4500)
+    setTimeout(() => void saveConversationSnapshot(title, activeTargets, taskId, taskConversationUrls), 1500)
+    setTimeout(() => void saveConversationSnapshot(title, activeTargets, taskId, taskConversationUrls), 4500)
   }
 
   // ---------- 投递 ----------
@@ -803,11 +1348,12 @@ export function createQuestionSendCoordinator(
       deps.sendLock.resetUi()
       return false
     }
-    cancelRecovery(true)
+    cancelRecovery(true, true)
     uncertainPanelPlatforms.clear()
     const abortController = new AbortController()
     activeAbortController = abortController
     const deferredForceCapturedPlatforms = new Set<AIPlatform>()
+    const taskConversationUrls: Partial<Record<AIPlatform, string>> = {}
     deps.onQueueChanged()
     const sentAttachmentHandling = attachment?.classification.handling
 
@@ -913,6 +1459,8 @@ export function createQuestionSendCoordinator(
           scheduleConversationSnapshot(
             text,
             results.filter((result) => result.ok).map((result) => result.platform),
+            taskId,
+            taskConversationUrls,
           )
 
           const okCount = results.filter((result) => result.ok).length
@@ -1005,6 +1553,7 @@ export function createQuestionSendCoordinator(
         if (transition.kind === 'paused') {
           recheckPassed = false
           releaseDisabledTargets()
+          enterPausedRecovery(result, transition.reason, taskConversationUrls)
         }
         deps.onQueueChanged()
         if (transition.kind === 'dispatch') {
@@ -1036,6 +1585,7 @@ export function createQuestionSendCoordinator(
         if (transition.kind === 'paused') {
           recheckPassed = false
           releaseDisabledTargets()
+          enterPausedRecovery(result, transition.reason, taskConversationUrls)
         }
         deps.onQueueChanged()
         return
@@ -1061,6 +1611,7 @@ export function createQuestionSendCoordinator(
         return
       }
 
+      const alreadySettledForcePlatforms = new Set<AIPlatform>()
       for (const platform of deferredForceCapturedPlatforms) {
         deps.sendLock.finishPlatform(platform)
         if (!isPlatformEnabled(platform)) {
@@ -1078,6 +1629,7 @@ export function createQuestionSendCoordinator(
             messageKey: 'send.statusDone',
           })
           uncertainPanelPlatforms.delete(platform)
+          alreadySettledForcePlatforms.add(platform)
         } else {
           deps.onPanelStatus({
             platform,
@@ -1090,6 +1642,7 @@ export function createQuestionSendCoordinator(
       if (transition.kind === 'paused') {
         recheckPassed = false
         releaseDisabledTargets()
+        enterPausedRecovery(result, transition.reason, taskConversationUrls, alreadySettledForcePlatforms)
       }
       deps.onQueueChanged()
     }).catch((error) => {
@@ -1185,7 +1738,7 @@ export function createQuestionSendCoordinator(
     stopWaiting(): boolean {
       const taskId = deps.queue.snapshot().activeTaskId
       if (!taskId || !deps.queue.pauseForUserStop(taskId)) return false
-      cancelRecovery(true)
+      cancelRecovery(true, true)
       activeAbortController?.abort()
       return true
     },
@@ -1207,7 +1760,8 @@ export function createQuestionSendCoordinator(
       if (snapshot.status !== 'paused' || !snapshot.pauseReason || snapshot.pauseReason === 'history-unsaved') {
         return false
       }
-      cancelRecovery(true)
+      // 保留 pausedBackfillContext，确保 60 秒观察到期后的复核仍能自动补存历史。
+      cancelRecovery(true, false)
       if (!deps.queue.requestObservation(PAUSE_OBSERVATION_WINDOW_MS, currentNow())) {
         return false
       }
@@ -1243,7 +1797,7 @@ export function createQuestionSendCoordinator(
         })
         return false
       }
-      cancelRecovery(true)
+      cancelRecovery(true, true)
       const transition = deps.queue.resume(now)
       deps.onQueueChanged()
       if (transition.kind === 'dispatch') {
@@ -1257,6 +1811,11 @@ export function createQuestionSendCoordinator(
 
     handlePlatformDisabled(platform: AIPlatform): void {
       uncertainPanelPlatforms.delete(platform)
+      patrolPendingPlatforms.delete(platform)
+      patrolShortCircuitedPlatforms.delete(platform)
+      patrolConvergedPlatforms.delete(platform)
+      patrolConsecutiveSafe.delete(platform)
+      patrolLastText.delete(platform)
       const removed = deps.queue.removePausedTargetPlatform(platform)
       const snapshot = deps.queue.snapshot()
       if (snapshot.status !== 'paused' || !snapshot.pauseReason || snapshot.pauseReason === 'history-unsaved') {
@@ -1265,18 +1824,22 @@ export function createQuestionSendCoordinator(
       if (!removed) return
       const remaining = stripDisabledPausedTargets()
       if (remaining.length === 0) {
-        cancelRecovery(true)
-        settleSafeRecheck(recoveryEpoch)
+        cancelRecovery(true, false)
+        settleSafeRecheck(recoveryEpoch, patrolBackfilledAny)
         return
       }
       if (recheckInFlight) {
-        cancelRecovery(false)
+        cancelRecovery(false, false)
       }
       void runPauseRecheck('panel-close')
     },
 
+    isBackgroundPatrolActive(): boolean {
+      return backgroundPatrolActive
+    },
+
     dispose(): void {
-      cancelRecovery(true)
+      cancelRecovery(true, true)
       activeAbortController?.abort()
       activeAbortController = null
       uncertainPanelPlatforms.clear()

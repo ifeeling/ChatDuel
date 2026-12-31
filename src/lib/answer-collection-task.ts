@@ -7,6 +7,8 @@ import type {
 } from './diagnostic-types'
 import type { DiagnosticReporter } from './diagnostic-client'
 import {
+  RESPONSE_NO_PROGRESS_TIMEOUT_MS,
+  RESPONSE_NO_PROGRESS_TIMEOUT_WITH_ATTACHMENTS_MS,
   classifyResponseCaptureWait,
   evaluateResponseCapture,
   shouldResponseCaptureTimeout,
@@ -129,6 +131,10 @@ export interface AnswerCollectionTaskResult {
   session: Session
   platforms: Partial<Record<AIPlatform, AnswerCollectionPlatformResult>>
   historyStatus: 'saved' | 'unsaved'
+  /** 发送前采到的各平台旧回答文本基线，供暂停恢复补存历史时防旧回答串台。 */
+  baselines?: Partial<Record<AIPlatform, string>>
+  /** 发送前采到的各平台助手消息条数，供暂停恢复补存历史时判定轮次推进/手工多轮。 */
+  baselineTurns?: Partial<Record<AIPlatform, number>>
 }
 
 export const POLL_INTERVAL_MS = 3_000
@@ -382,6 +388,10 @@ export async function runAnswerCollectionTask(
     return true
   }
 
+  // 携带附件（图片或文档）的提问往往需要识图解析 + 搜索 + 思考，首字等待更长，走 120s 档位。
+  const noProgressTimeoutMs = input.session.attachments.length > 0
+    ? RESPONSE_NO_PROGRESS_TIMEOUT_WITH_ATTACHMENTS_MS
+    : RESPONSE_NO_PROGRESS_TIMEOUT_MS
   const progress: Partial<Record<AIPlatform, ResponseCaptureProgress>> = {}
   const startedPlatforms = new Set<AIPlatform>()
   // 通信中断快速检测（Issue #21 断网场景优化）：连续多轮所有待处理平台都返回
@@ -496,7 +506,7 @@ export async function runAnswerCollectionTask(
           outcome: probe.status === 'paused' ? 'paused' : 'completed',
           now: dependencies.now(),
         })
-      } else if (shouldResponseCaptureTimeout(decision.progress, dependencies.now())) {
+      } else if (shouldResponseCaptureTimeout(decision.progress, dependencies.now(), noProgressTimeoutMs)) {
         // 超时瞬间平台仍在生成，属于「状态不确定」，不能冒险继续；
         // 若已回到 idle/paused 等终态仍未读到内容，则属于真正的收集超时。
         const stillGenerating = probe.status === 'streaming'
@@ -624,5 +634,7 @@ export async function runAnswerCollectionTask(
     session,
     platforms,
     historyStatus,
+    baselines,
+    baselineTurns,
   }
 }

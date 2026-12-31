@@ -42,7 +42,10 @@ export interface ResponseCaptureWaitState {
 }
 
 const ACTIVE_STATUSES: StreamStatus[] = ['queued', 'sending', 'streaming']
-export const RESPONSE_NO_PROGRESS_TIMEOUT_MS = 60_000
+/** 常规纯文本提问的无进展超时（90 秒）。 */
+export const RESPONSE_NO_PROGRESS_TIMEOUT_MS = 90_000
+/** 携带图片或文件附件时的无进展超时（120 秒），照顾大图识图 + 搜索 + 思考首字等待。 */
+export const RESPONSE_NO_PROGRESS_TIMEOUT_WITH_ATTACHMENTS_MS = 120_000
 export const RESPONSE_ABSOLUTE_TIMEOUT_MS = 10 * 60_000
 
 /**
@@ -51,20 +54,21 @@ export const RESPONSE_ABSOLUTE_TIMEOUT_MS = 10 * 60_000
  * - `FORCE_CAPTURE_STABLE_MS`：文本从第一次出现起就没变过，更可能是 `status`/`stopButtonDetected`
  *   陈旧或误报（例如 `hasStopGeneratingButton` 命中历史轮次残留按钮），稳定这么久后直接强制收下。
  * - `FORCE_CAPTURE_STABLE_MS_CONFIRMED_ACTIVE`：文本曾经真实增长过、之后才停下来，更可能是
- *   模型仍在思考/组织下一段，为避免打断，给到与既有 `RESPONSE_NO_PROGRESS_TIMEOUT_MS` 无进展兜底
- *   相同的时间——到点后把已读到的文本强制收下，而不是像过去那样判为 uncertain 直接丢弃。
+ *   模型仍在思考/组织下一段，为避免打断，独立保持 60 秒（与放宽后的 `RESPONSE_NO_PROGRESS_TIMEOUT_MS`
+ *   解耦，避免有正文却卡住停止按钮时多白等 30~60 秒）——到点后把已读到的文本强制收下，
+ *   而不是像过去那样判为 uncertain 直接丢弃。
  *
  * 判定用的是「文本是否真的变化过」而不是 `stopButtonDetected`：核对各平台 adapter
  * （如 `adapters/claude/adapter.ts` 的 `hasStopGeneratingButton`）后发现 `stopButtonDetected`
  * 和 `status: 'streaming'` 在主检测路径上是同一次 DOM 查询的两个字段，两者会一起误报，
- * 不能当独立证据用来分档，否则残留 stop 按钮这个 issue 原文点名的坑仍然会一直落进慢档，
- * 慢档阈值又和旧的无进展兜底一样长，等于没修。
+ * 不能当独立证据用来分档，否则残留 stop 按钮这个 issue 原文点名的坑仍然会一直落进慢档。
  *
  * 初始值为保守估计；需要用 `logCaptureDebug` 的 `evaluate-capture` / `status-active-force-capture`
  * 事件收集真实流量后重新校准，不能照抄参考实现（ai-arena-extension）的具体秒数。
  */
 export const FORCE_CAPTURE_STABLE_MS = 15_000
-export const FORCE_CAPTURE_STABLE_MS_CONFIRMED_ACTIVE = RESPONSE_NO_PROGRESS_TIMEOUT_MS
+/** 已真实增长后停滞的强制捕获慢档，独立保持 60 秒，不随常规无进展超时一起放宽。 */
+export const FORCE_CAPTURE_STABLE_MS_CONFIRMED_ACTIVE = 60_000
 
 export function classifyResponseCaptureWait(state: ResponseCaptureWaitState): DiagnosticErrorCode {
   if (state.stateRequestTimedOut) return 'state-request-timeout'
@@ -176,22 +180,24 @@ export function evaluateResponseCapture(
 export function shouldResponseCaptureTimeout(
   progress: ResponseCaptureProgress | undefined,
   now: number,
+  noProgressTimeoutMs = RESPONSE_NO_PROGRESS_TIMEOUT_MS,
 ): boolean {
   if (!progress) return false
   if (now - progress.firstObservedAt >= RESPONSE_ABSOLUTE_TIMEOUT_MS) return true
   const lastProgressAt = progress.lastActivityAt ?? progress.firstObservedAt
-  return now - lastProgressAt >= RESPONSE_NO_PROGRESS_TIMEOUT_MS
+  return now - lastProgressAt >= noProgressTimeoutMs
 }
 
 export function partitionResponseCapturePlatforms<T extends string>(
   platforms: T[],
   progress: Partial<Record<T, ResponseCaptureProgress>>,
   now: number,
+  noProgressTimeoutMs = RESPONSE_NO_PROGRESS_TIMEOUT_MS,
 ): { waiting: T[]; timedOut: T[] } {
   const waiting: T[] = []
   const timedOut: T[] = []
   for (const platform of platforms) {
-    if (shouldResponseCaptureTimeout(progress[platform], now)) timedOut.push(platform)
+    if (shouldResponseCaptureTimeout(progress[platform], now, noProgressTimeoutMs)) timedOut.push(platform)
     else waiting.push(platform)
   }
   return { waiting, timedOut }

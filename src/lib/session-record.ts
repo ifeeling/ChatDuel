@@ -139,6 +139,48 @@ export function applyCapturedResponses(
   }
 }
 
+export interface ApplyBackfilledResponsesOptions {
+  /** 允许用更完整正文覆盖既有 'captured' 快照的平台白名单（仅限 forceCaptured 平台）。 */
+  allowOverwritePlatforms?: ReadonlySet<AIPlatform>
+}
+
+/**
+ * 暂停恢复时补存历史回答：
+ * - 非 'captured' 状态（pending / uncertain / failed）直接回写为 captured 并清除 error；
+ * - 已是 'captured' 的平台默认不覆盖，仅对 allowOverwritePlatforms 白名单内且新文本更完整时覆盖更新。
+ */
+export function applyBackfilledResponses(
+  session: Session,
+  captured: Partial<Record<AIPlatform, string>>,
+  options: ApplyBackfilledResponsesOptions = {},
+  now = Date.now(),
+): Session {
+  const responses = { ...session.responses }
+  let changed = false
+  for (const platform of session.targetPlatforms) {
+    const rawText = captured[platform]?.trim()
+    const text = rawText ? normalizeCapturedResponse(platform, rawText) : ''
+    if (!text) continue
+    const existing = responses[platform]
+    if (existing?.status === 'captured') {
+      if (!options.allowOverwritePlatforms?.has(platform)) continue
+      if (!isMoreCompleteCapturedResponse(text, existing.text)) continue
+    }
+    responses[platform] = {
+      text,
+      status: 'captured',
+      capturedAt: now,
+    }
+    changed = true
+  }
+  if (!changed) return session
+  return {
+    ...session,
+    updatedAt: now,
+    responses,
+  }
+}
+
 export interface CaptureFailure {
   status: 'failed' | 'uncertain'
   error: string

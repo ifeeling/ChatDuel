@@ -1122,7 +1122,12 @@ function renderQueue() {
       position: (index) => uiText('queue.position', { index }),
       lifecycleNote: t(userSettings.language, 'queue.lifecycleNote'),
       waitingFor: (labels) => uiText('queue.waitingFor', { labels }),
-      paused: (reason) => t(userSettings.language, `queue.paused.${reason}`),
+      paused: (reason) => {
+        const base = t(userSettings.language, `queue.paused.${reason}`)
+        return questionSendCoordinator.isBackgroundPatrolActive()
+          ? `${base}${t(userSettings.language, 'queue.pausedAutoPatrolSuffix')}`
+          : base
+      },
       stopWaiting: t(userSettings.language, 'queue.stopWaiting'),
       recheck: t(userSettings.language, 'queue.recheck'),
       observe: t(userSettings.language, 'queue.observe'),
@@ -1429,6 +1434,20 @@ const questionSendCoordinator = createQuestionSendCoordinator({
     console.error('[AIChatRoom chat] answer collection completed but history save failed', {
       taskId,
       sessionId: session.id,
+    })
+  },
+  onHistoryBackfilled: ({ sessionId }) => {
+    if (historyOverlay.hidden) return
+    void loadSessions().then((sessions) => {
+      if (historyOverlay.hidden) return
+      historySessions = sessions.sort((a, b) => b.createdAt - a.createdAt)
+      renderHistoryList()
+      if (currentHistorySessionId === sessionId) {
+        const refreshed = historySessions.find((s) => s.id === sessionId)
+        if (refreshed) renderHistoryDetail(refreshed)
+      }
+    }).catch(() => {
+      // 历史弹窗异步刷新失败不影响补存落盘。
     })
   },
 })
