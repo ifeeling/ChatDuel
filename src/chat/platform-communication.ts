@@ -61,13 +61,21 @@ export interface PlatformCommunicationDependencies {
   onBridgeReady?(platform: AIPlatform): void
 }
 
+export interface PlatformReadOptions {
+  /**
+   * 首次读取超时且命令桥未就绪时，是否允许强刷 iframe 重建连接；
+   * 后台静默巡检必须传 false，杜绝后台悄悄刷新未就绪或失效的 AI 面板。默认 true。
+   */
+  allowReestablish?: boolean
+}
+
 export interface PlatformCommunication {
   markNotReady(platform: AIPlatform): void
   routeFor(platform: AIPlatform): PlatformMessageRoute
   prepare(platform: AIPlatform): Promise<boolean>
   writeAndSend(platform: AIPlatform, payload: PlatformWritePayload): Promise<PlatformSendResult>
-  readLastResponse(platform: AIPlatform, timeoutMs?: number): Promise<ResponseReadResult>
-  readConversationState(platform: AIPlatform, timeoutMs?: number): Promise<ConversationStateResult>
+  readLastResponse(platform: AIPlatform, timeoutMs?: number, options?: PlatformReadOptions): Promise<ResponseReadResult>
+  readConversationState(platform: AIPlatform, timeoutMs?: number, options?: PlatformReadOptions): Promise<ConversationStateResult>
   readConversationUrl(platform: AIPlatform, timeoutMs?: number): Promise<string>
   /** 只探测命令桥（content-script + 消息通道）是否活着响应，不读取任何会话状态。 */
   pingContentScript(platform: AIPlatform, timeoutMs?: number): Promise<boolean>
@@ -252,6 +260,7 @@ export function createPlatformCommunication(
     command: PlatformCommand,
     timeoutMs: number,
     timeoutOperation: string,
+    allowReestablish = true,
   ): Promise<PlatformCommandResult | null> {
     const firstResult = await waitForCommandBridgeReply(
       platform,
@@ -261,6 +270,8 @@ export function createPlatformCommunication(
       timeoutOperation,
     )
     if (firstResult) return firstResult
+    // 后台静默巡检传 allowReestablish: false：桥未就绪时绝不强刷 iframe，避免打断/幽灵重载。
+    if (!allowReestablish && !ready[platform]) return null
     // 已经建立过连接的面板在流式输出或深色主题重绘时可能短暂阻塞；此时不强刷 iframe 避免丢失当前对话。
     if (!ready[platform] && !await reestablishCommandBridge(platform)) return null
     return waitForCommandBridgeReply(
@@ -391,6 +402,7 @@ export function createPlatformCommunication(
   async function readLastResponse(
     platform: AIPlatform,
     timeoutMs = 3000,
+    options?: PlatformReadOptions,
   ): Promise<ResponseReadResult> {
     const route = chooseRoute(platform, dependencies)
     let result: PlatformCommandResult | null
@@ -410,6 +422,7 @@ export function createPlatformCommunication(
         'get-last-response',
         timeoutMs,
         'request-last-response',
+        options?.allowReestablish ?? true,
       )
     }
     if (!result) {
@@ -437,6 +450,7 @@ export function createPlatformCommunication(
   async function readConversationState(
     platform: AIPlatform,
     timeoutMs = 3000,
+    options?: PlatformReadOptions,
   ): Promise<ConversationStateResult> {
     const route = chooseRoute(platform, dependencies)
     let result: PlatformCommandResult | null
@@ -456,6 +470,7 @@ export function createPlatformCommunication(
         'get-state',
         timeoutMs,
         'request-conversation-state',
+        options?.allowReestablish ?? true,
       )
     }
     if (!result) {

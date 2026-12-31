@@ -67,6 +67,16 @@ const KIMI_ACTION_BAR_SELECTOR = [
   'button[aria-label*="Regenerate" i]',
   'button[aria-label*="赞"]',
 ].join(', ')
+// 思考/搜索中状态指示器（仅在 activeSend 且尚无正式正文、且无完成动作栏时用于活跃兜底）。
+const KIMI_ACTIVE_THINKING_STATUS_SELECTOR = [
+  '.process-flow__status',
+  '.process-flow__header',
+  '[class*="thinking-status" i]',
+  '[class*="search-status" i]',
+].join(', ')
+const KIMI_ACTIVE_THINKING_TEXT_RE = /思考中|正在思考|深度思考中|搜索中|正在搜索|联网搜索|thinking|searching/i
+// 一旦文案表明思考或搜索已结束，绝不可再据此误报为活跃生成态。
+const KIMI_COMPLETED_THINKING_TEXT_RE = /思考已完成|已完成思考|已思考|已联网搜索|搜索已完成|已完成联网搜索|搜索完成|已完成搜索|thought for|finished thinking|done thinking/i
 const KIMI_ATTACHMENT_PREVIEW_SELECTOR = [
   '[class*="file-item" i]',
   '[class*="attachment" i]',
@@ -323,18 +333,35 @@ function isSpecificKimiChatUrl(href: string): boolean {
 }
 
 function hasVisibleStopButton(selectors: KimiSelectors): boolean {
+  // 双保险：除合并后的 stopButton 选择器外，内置兜底纯 div.send-button-container.stop，
+  // 防止浏览器缓存的旧版远端配置（如 2026.12.1）覆写 S.stopButton 导致漏检。
   return hasStopGeneratingButton(selectors, { requireVisible: true, textFallback: false })
+    || querySelectorAllDeep<HTMLElement>(document, 'div.send-button-container.stop').some(isVisibleElement)
 }
 
 function hasVisibleContinueButton(selectors: KimiSelectors): boolean {
   return querySelectorAllDeep<HTMLElement>(document, selectors.continueButton).some(isVisibleElement)
 }
 
+function hasVisibleCompletionActionBarInSegment(
+  segment: HTMLElement,
+  excludeEl?: HTMLElement | null,
+): boolean {
+  return querySelectorAllDeep<HTMLElement>(segment, KIMI_ACTION_BAR_SELECTOR)
+    .some((node) => isVisibleElement(node) && !excludeEl?.contains(node))
+}
+
 function hasVisibleCompletionActionBar(el: HTMLElement): boolean {
   const segment = closestDeep(el, '.segment-assistant') ?? closestDeep(el, '.segment-container') ?? parentAcross(el)
   if (!segment) return false
-  return querySelectorAllDeep<HTMLElement>(segment, KIMI_ACTION_BAR_SELECTOR)
-    .some((node) => isVisibleElement(node) && !el.contains(node))
+  return hasVisibleCompletionActionBarInSegment(segment, el)
+}
+
+function findLatestAssistantSegment(): HTMLElement | null {
+  const segments = querySelectorAllDeep<HTMLElement>(document, '.segment-assistant').filter(isVisibleElement)
+  if (segments.length > 0) return segments[segments.length - 1]
+  const flows = querySelectorAllDeep<HTMLElement>(document, '.process-flow').filter(isVisibleElement)
+  return flows.length > 0 ? flows[flows.length - 1] : null
 }
 
 async function waitForUploadReady(selectors: KimiSelectors, maxMs = 8000): Promise<void> {
@@ -393,6 +420,26 @@ export function createKimiAdapter(selectorOverrides?: SelectorOverrideMap): AIAd
       if (extractKimiResponseText(candidates[i])) return candidates[i]
     }
     return candidates[candidates.length - 1] ?? null
+  }
+
+  function hasVisibleActiveThinkingSignal(allResponses: HTMLElement[]): boolean {
+    const segment = findLatestAssistantSegment()
+    if (!segment) return false
+    // 防止在尚无新回答节点时误读上一轮旧回答里的思考折叠块。
+    const newResponses = responseCursor.sinceAnchor(allResponses)
+    if (allResponses.some((el) => segment.contains(el) && !newResponses.includes(el))) {
+      return false
+    }
+    // 铁律：一旦最新助手块已有可见完成动作栏，绝不可误报为思考/生成中。
+    if (hasVisibleCompletionActionBarInSegment(segment)) return false
+    const statusNodes = querySelectorAllDeep<HTMLElement>(segment, KIMI_ACTIVE_THINKING_STATUS_SELECTOR)
+      .filter(isVisibleElement)
+    for (const node of statusNodes) {
+      const text = (node.textContent ?? '').trim()
+      if (!text || KIMI_COMPLETED_THINKING_TEXT_RE.test(text)) continue
+      if (KIMI_ACTIVE_THINKING_TEXT_RE.test(text)) return true
+    }
+    return querySelectorAllDeep<HTMLElement>(segment, '[aria-busy="true"]').some(isVisibleElement)
   }
 
   return {
@@ -606,7 +653,8 @@ export function createKimiAdapter(selectorOverrides?: SelectorOverrideMap): AIAd
 
       if (activeSend) {
         if (!lastResponse) {
-          return { status: 'streaming', lastResponse: '', stopButtonDetected: false, assistantCount }
+          const thinkingActive = hasVisibleActiveThinkingSignal(allResponses)
+          return { status: 'streaming', lastResponse: '', stopButtonDetected: thinkingActive, assistantCount }
         }
         if (lastResponse !== activeSend.lastObservedResponse) {
           activeSend.lastObservedResponse = lastResponse
